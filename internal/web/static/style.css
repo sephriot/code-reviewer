@@ -516,6 +516,9 @@ h2 {
   border-top: 1px solid var(--border);
 }
 
+.follow-up { margin-top: 0.85rem; }
+.follow-up-context { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .actions { margin-bottom: 1rem; }
 
 .analytics-controls { margin-bottom: 1rem; }

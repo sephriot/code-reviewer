@@ -16,9 +16,16 @@ import (
 
 type fakeWebGitHub struct {
 	submittedID int64
+	head        string
+	submissions []gh.ReviewSubmission
 }
 
-func (f *fakeWebGitHub) SubmitReview(context.Context, string, string, int, gh.ReviewSubmission) (int64, error) {
+func (f *fakeWebGitHub) GetPRDetails(context.Context, string, string, int) (*gh.PRSummary, error) {
+	return &gh.PRSummary{State: db.PRStateOpen, CommitSHA: f.head}, nil
+}
+
+func (f *fakeWebGitHub) SubmitReview(_ context.Context, _, _ string, _ int, submission gh.ReviewSubmission) (int64, error) {
+	f.submissions = append(f.submissions, submission)
 	return f.submittedID, nil
 }
 
@@ -404,11 +411,12 @@ func TestPublishReviewStoresGitHubReviewID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	server := New(&config.Config{}, d, &fakeWebGitHub{submittedID: 555}, nil)
+	if err := d.UpdateReviewRequestStatus(requestID, db.ReviewRequestStatusDone); err != nil {
+		t.Fatal(err)
+	}
+	server := New(&config.Config{}, d, &fakeWebGitHub{submittedID: 555, head: "sha15"}, nil)
 	recorder := httptest.NewRecorder()
-	server.publishReview(recorder, &db.Review{
-		ID: reviewID, PullRequestID: prID, Outcome: db.ReviewOutcomeChangesRequested,
-	})
+	server.handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/review/"+strconv.FormatInt(reviewID, 10)+"/publish", nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d; body=%s", recorder.Code, recorder.Body.String())
 	}

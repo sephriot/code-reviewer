@@ -30,6 +30,7 @@ type PRSummary struct {
 type ReviewSubmission struct {
 	Outcome  string
 	Body     string
+	CommitID string
 	Comments []ReviewComment
 }
 
@@ -300,6 +301,9 @@ func (c *Client) SubmitReview(ctx context.Context, owner, repo string, number in
 	review := &github.PullRequestReviewRequest{
 		Body:  &submission.Body,
 		Event: &event,
+	}
+	if submission.CommitID != "" {
+		review.CommitID = &submission.CommitID
 	}
 	for _, c := range submission.Comments {
 		body := c.Message

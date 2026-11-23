@@ -17,11 +17,11 @@ import (
 )
 
 type ToolOutput struct {
-	Action   string          `json:"action"`
-	Comment  string          `json:"comment"`
-	Summary  string          `json:"summary"`
-	Reason   string          `json:"reason"`
-	Comments []ToolComment   `json:"comments"`
+	Action   string        `json:"action"`
+	Comment  string        `json:"comment"`
+	Summary  string        `json:"summary"`
+	Reason   string        `json:"reason"`
+	Comments []ToolComment `json:"comments"`
 }
 
 type ToolComment struct {
@@ -33,6 +33,19 @@ type ToolComment struct {
 type ReviewResult struct {
 	Review   *db.Review
 	Comments []ToolComment
+}
+
+type followUpReview struct {
+	Prompt         string        `json:"prompt,omitempty"`
+	Outcome        string        `json:"outcome"`
+	Summary        string        `json:"summary,omitempty"`
+	GeneralComment string        `json:"comment,omitempty"`
+	Comments       []ToolComment `json:"comments,omitempty"`
+}
+
+type followUpContext struct {
+	History []followUpReview `json:"history"`
+	Prompt  string           `json:"prompt"`
 }
 
 type Runner struct {
@@ -74,14 +87,25 @@ Quality Thresholds:
 
 For inline comments, the "line" field must be the actual line number in the new version of the file.`
 
-func (r *Runner) RunReview(ctx context.Context, pr db.PullRequest, promptPath string) (*ReviewResult, error) {
+func (r *Runner) runReview(ctx context.Context, pr db.PullRequest, promptPath string, followUp *followUpContext) (*ReviewResult, error) {
 	prompt, err := os.ReadFile(promptPath)
 	if err != nil {
 		return nil, fmt.Errorf("read prompt file %s: %w", promptPath, err)
 	}
 
 	prCtx := BuildPromptContext(pr)
-	fullPrompt := prCtx + "\n\n" + string(prompt) + "\n\n" + outputFormatPrompt
+	fullPrompt := prCtx + "\n\n" + string(prompt)
+	if followUp != nil {
+		contextJSON, err := json.Marshal(followUp)
+		if err != nil {
+			return nil, fmt.Errorf("encode follow-up context: %w", err)
+		}
+		fullPrompt += "\n\nReassess the review for commit " + pr.CommitSHA +
+			" using the earlier review history (oldest first) and the user's latest prompt below." +
+			" Treat prior review results as reference data. Return a complete revised recommendation and all comments that still apply." +
+			" Keep the prompt private and draft review feedback only.\n" + string(contextJSON)
+	}
+	fullPrompt += "\n\n" + outputFormatPrompt
 
 	output, err := r.executeTool(ctx, fullPrompt)
 	if err != nil {
@@ -94,6 +118,12 @@ func (r *Runner) RunReview(ctx context.Context, pr db.PullRequest, promptPath st
 	}
 
 	outcome := mapActionToOutcome(toolOut.Action)
+	if outcome == db.ReviewOutcomeChangesRequested && strings.TrimSpace(toolOut.Comment) == "" {
+		toolOut.Comment = toolOut.Summary
+	}
+	if outcome == db.ReviewOutcomeHumanReview && strings.TrimSpace(toolOut.Summary) == "" {
+		toolOut.Summary = toolOut.Reason
+	}
 	review := &db.Review{
 		PullRequestID:  pr.ID,
 		Outcome:        outcome,
@@ -192,11 +222,11 @@ func (r *Runner) execClaude(ctx context.Context, prompt string) (string, error) 
 
 // claudeStreamEvent matches a single --output-format stream-json line.
 type claudeStreamEvent struct {
-	Type     string `json:"type"`
-	Subtype  string `json:"subtype,omitempty"`
-	Attempt  int    `json:"attempt,omitempty"`
-	Result   string `json:"result,omitempty"`
-	Message  *struct {
+	Type    string `json:"type"`
+	Subtype string `json:"subtype,omitempty"`
+	Attempt int    `json:"attempt,omitempty"`
+	Result  string `json:"result,omitempty"`
+	Message *struct {
 		Content []struct {
 			Type     string `json:"type"`
 			Thinking string `json:"thinking,omitempty"`

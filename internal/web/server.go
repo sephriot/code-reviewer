@@ -7,14 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
+	"mime"
+	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sephriot/code-reviewer/internal/config"
 	"github.com/sephriot/code-reviewer/internal/db"
@@ -31,6 +36,7 @@ type QueueCanceller interface {
 }
 
 type githubAPI interface {
+	GetPRDetails(context.Context, string, string, int) (*gh.PRSummary, error)
 	SubmitReview(context.Context, string, string, int, gh.ReviewSubmission) (int64, error)
 	CreateReviewComment(context.Context, string, string, int, gh.ReviewComment) error
 	GetFileContent(context.Context, string, string, string, string, int, int) (string, int, error)
@@ -44,6 +50,8 @@ type Server struct {
 
 	canceller QueueCanceller
 	notifier  *notify.Notifier
+	wakeQueue func()
+	reviewMu  sync.Mutex
 
 	events chan review.ReviewEvent
 	subs   map[chan review.ReviewEvent]struct{}
@@ -65,6 +73,10 @@ func New(cfg *config.Config, d *db.DB, gh githubAPI, runner *review.Runner) *Ser
 
 func (s *Server) SetQueueCanceller(c QueueCanceller) {
 	s.canceller = c
+}
+
+func (s *Server) SetQueueWakeup(wake func()) {
+	s.wakeQueue = wake
 }
 
 func (s *Server) SetNotifier(n *notify.Notifier) {
@@ -286,7 +298,7 @@ func (s *Server) prDetail(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.renderPRDetail(w, pr)
+	s.renderPRDetail(w, r, pr)
 }
 
 func (s *Server) githubPRDetail(w http.ResponseWriter, r *http.Request) {
@@ -315,35 +327,56 @@ func (s *Server) githubPRDetail(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.renderPRDetail(w, pr)
+	s.renderPRDetail(w, r, pr)
 }
 
-func (s *Server) renderPRDetail(w http.ResponseWriter, pr *db.PullRequest) {
+func (s *Server) renderPRDetail(w http.ResponseWriter, req *http.Request, pr *db.PullRequest) {
+	type reviewWithComments struct {
+		Review   db.Review
+		Comments []db.ReviewComment
+		Editable bool
+		Prompt   string
+	}
+
+	draftID, err := s.d.CurrentDraftReviewID(pr.ID)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	requests, err := s.d.ListReviewRequestsForPR(pr.ID)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	prompts := make(map[int64]string)
+	var activeFollowUp *db.ReviewRequest
+	local := isLocalUI(req)
+	for _, request := range requests {
+		if request.ParentReviewID == nil {
+			continue
+		}
+		if local {
+			prompts[request.ID] = request.FollowUpPrompt
+		} else {
+			request.FollowUpPrompt = ""
+		}
+		if request.CommitSHA == pr.CommitSHA && (request.Status == db.ReviewRequestStatusPending || request.Status == db.ReviewRequestStatusInProgress) {
+			activeFollowUp = &request
+		}
+	}
 	reviews, err := s.d.ListReviewsForPR(pr.ID)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-
-	type reviewWithComments struct {
-		Review   db.Review
-		Comments []db.ReviewComment
-		Editable bool
-	}
-
 	var reviewList []reviewWithComments
-	editableFound := false
 	for _, r := range reviews {
 		comments, err := s.d.ListReviewComments(r.ID)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		editable := !r.Published && !editableFound
-		if editable {
-			editableFound = true
-		}
-		reviewList = append(reviewList, reviewWithComments{Review: r, Comments: comments, Editable: editable})
+		reviewList = append(reviewList, reviewWithComments{Review: r, Comments: comments, Editable: r.ID == draftID, Prompt: prompts[r.ReviewRequestID]})
 	}
 
 	latestOutcome, err := s.currentReviewLabel(*pr)
@@ -362,6 +395,8 @@ func (s *Server) renderPRDetail(w http.ResponseWriter, pr *db.PullRequest) {
 		"Reviews":          reviewList,
 		"LatestOutcome":    latestOutcome,
 		"CanRequestReview": canRequestReview,
+		"ActiveFollowUp":   activeFollowUp,
+		"CanFollowUp":      local,
 	})
 }
 
@@ -524,6 +559,8 @@ func (s *Server) getPR(w http.ResponseWriter, prID int64) {
 }
 
 func (s *Server) requestReview(w http.ResponseWriter, r *http.Request, prID int64) {
+	s.reviewMu.Lock()
+	defer s.reviewMu.Unlock()
 	rrID, err := s.d.CreateManualReviewRequest(prID)
 	if err != nil {
 		if errors.Is(err, db.ErrReviewNotEligible) || errors.Is(err, db.ErrActiveReviewRequestExists) {
@@ -588,10 +625,12 @@ func (s *Server) apiReview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case len(parts) == 2 && parts[1] == "follow-up":
+		s.requestFollowUp(w, r, rv)
 	case len(parts) >= 2 && parts[1] == "publish" && r.Method == "POST":
-		s.publishReview(w, rv)
+		s.publishReview(w, r, rv)
 	case len(parts) >= 2 && parts[1] == "publish-comments" && r.Method == "POST":
-		s.publishReviewComments(w, rv)
+		s.publishReviewComments(w, r, rv)
 	case len(parts) >= 2 && parts[1] == "general-comment" && r.Method == "PUT":
 		var body struct {
 			Comment string `json:"comment"`
@@ -609,6 +648,64 @@ func (s *Server) apiReview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not implemented", 501)
 	default:
 		s.respondJSON(w, rv)
+	}
+}
+
+func isLocalUI(r *http.Request) bool {
+	host := r.Host
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	hostIP, _ := netip.ParseAddr(strings.Trim(host, "[]"))
+	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
+	remoteIP, _ := netip.ParseAddr(remote)
+	return (strings.EqualFold(host, "localhost") || hostIP.Unmap().IsLoopback()) && remoteIP.Unmap().IsLoopback()
+}
+
+func (s *Server) requestFollowUp(w http.ResponseWriter, r *http.Request, rv *db.Review) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isLocalUI(r) {
+		http.Error(w, "Follow-ups are available from the local web UI only.", http.StatusForbidden)
+		return
+	}
+	if mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mediaType != "application/json" {
+		http.Error(w, "expected application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	var body struct {
+		Prompt string `json:"prompt"`
+	}
+	payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil || json.Unmarshal(payload, &body) != nil {
+		http.Error(w, "invalid follow-up request", http.StatusBadRequest)
+		return
+	}
+	prompt := strings.TrimSpace(body.Prompt)
+	if prompt == "" || utf8.RuneCountInString(prompt) > 4000 {
+		http.Error(w, "Enter a follow-up prompt of 1 to 4,000 characters.", http.StatusBadRequest)
+		return
+	}
+
+	s.reviewMu.Lock()
+	id, err := s.d.CreateFollowUpRequest(rv.PullRequestID, rv.ID, prompt)
+	s.reviewMu.Unlock()
+	if errors.Is(err, db.ErrReviewNotEligible) {
+		http.Error(w, "A follow-up requires the current unpublished review and an idle queue for this PR.", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	s.respondJSON(w, map[string]int64{"request_id": id})
+	if s.wakeQueue != nil {
+		s.wakeQueue()
 	}
 }
 
@@ -630,7 +727,7 @@ func (s *Server) apiInlineComment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "method not allowed", 405)
 			return
 		}
-		s.publishInlineComment(w, id)
+		s.publishInlineComment(w, r, id)
 		return
 	}
 
@@ -659,7 +756,9 @@ func (s *Server) apiInlineComment(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) publishInlineComment(w http.ResponseWriter, commentID int64) {
+func (s *Server) publishInlineComment(w http.ResponseWriter, r *http.Request, commentID int64) {
+	s.reviewMu.Lock()
+	defer s.reviewMu.Unlock()
 	c, err := s.d.GetReviewComment(commentID)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -679,26 +778,15 @@ func (s *Server) publishInlineComment(w http.ResponseWriter, commentID int64) {
 		http.Error(w, "review not found", 404)
 		return
 	}
-	pr, err := s.d.GetPR(rv.PullRequestID)
-	if err != nil || pr == nil {
-		http.Error(w, "PR not found", 404)
+	pr, owner, repo := s.reviewToPublish(w, r, rv)
+	if pr == nil {
 		return
 	}
-	parts := strings.Split(pr.Repo, "/")
-	if len(parts) < 2 {
-		http.Error(w, "invalid repo", 500)
-		return
-	}
-
-	commitID := rv.CommitSHA
-	if commitID == "" {
-		commitID = pr.CommitSHA
-	}
-	if err := s.gh.CreateReviewComment(context.Background(), parts[0], parts[1], pr.PRNumber, gh.ReviewComment{
+	if err := s.gh.CreateReviewComment(context.Background(), owner, repo, pr.PRNumber, gh.ReviewComment{
 		File:     c.File,
 		Line:     c.Line,
 		Message:  c.Message,
-		CommitID: commitID,
+		CommitID: rv.CommitSHA,
 	}); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -710,20 +798,51 @@ func (s *Server) publishInlineComment(w http.ResponseWriter, commentID int64) {
 	s.respondJSON(w, map[string]string{"status": "published"})
 }
 
-func (s *Server) publishReview(w http.ResponseWriter, rv *db.Review) {
+func (s *Server) reviewToPublish(w http.ResponseWriter, r *http.Request, rv *db.Review) (*db.PullRequest, string, string) {
+	draftID, err := s.d.CurrentDraftReviewID(rv.PullRequestID)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return nil, "", ""
+	}
+	if draftID != rv.ID {
+		http.Error(w, "Only the current unpublished review can be published when no review is running or queued.", http.StatusConflict)
+		return nil, "", ""
+	}
 	pr, err := s.d.GetPR(rv.PullRequestID)
 	if err != nil || pr == nil {
 		http.Error(w, "PR not found", 404)
-		return
+		return nil, "", ""
 	}
-
-	parts := strings.Split(pr.Repo, "/")
-	if len(parts) < 2 {
+	owner, repo, ok := strings.Cut(pr.Repo, "/")
+	if !ok {
 		http.Error(w, "invalid repo", 500)
+		return nil, "", ""
+	}
+	current, err := s.gh.GetPRDetails(r.Context(), owner, repo, pr.PRNumber)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return nil, "", ""
+	}
+	if current == nil || current.CommitSHA != rv.CommitSHA || current.State != db.PRStateOpen || current.Draft {
+		http.Error(w, "The pull request changed on GitHub. Refresh the review before publishing.", http.StatusConflict)
+		return nil, "", ""
+	}
+	return pr, owner, repo
+}
+
+func (s *Server) publishReview(w http.ResponseWriter, r *http.Request, rv *db.Review) {
+	s.reviewMu.Lock()
+	defer s.reviewMu.Unlock()
+	pr, owner, repo := s.reviewToPublish(w, r, rv)
+	if pr == nil {
 		return
 	}
 
-	comments, _ := s.d.ListReviewComments(rv.ID)
+	comments, err := s.d.ListReviewComments(rv.ID)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
 	var unpublished []db.ReviewComment
 	var ghComments []gh.ReviewComment
 	for _, c := range comments {
@@ -738,9 +857,10 @@ func (s *Server) publishReview(w http.ResponseWriter, rv *db.Review) {
 		})
 	}
 
-	githubReviewID, err := s.gh.SubmitReview(context.Background(), parts[0], parts[1], pr.PRNumber, gh.ReviewSubmission{
+	githubReviewID, err := s.gh.SubmitReview(context.Background(), owner, repo, pr.PRNumber, gh.ReviewSubmission{
 		Outcome:  rv.Outcome,
 		Body:     rv.GeneralComment,
+		CommitID: rv.CommitSHA,
 		Comments: ghComments,
 	})
 	if err != nil {
@@ -795,33 +915,28 @@ func dashboardOutcomeRank(outcome string) int {
 	}
 }
 
-func (s *Server) publishReviewComments(w http.ResponseWriter, rv *db.Review) {
-	pr, err := s.d.GetPR(rv.PullRequestID)
-	if err != nil || pr == nil {
-		http.Error(w, "PR not found", 404)
+func (s *Server) publishReviewComments(w http.ResponseWriter, r *http.Request, rv *db.Review) {
+	s.reviewMu.Lock()
+	defer s.reviewMu.Unlock()
+	pr, owner, repo := s.reviewToPublish(w, r, rv)
+	if pr == nil {
 		return
 	}
 
-	parts := strings.Split(pr.Repo, "/")
-	if len(parts) < 2 {
-		http.Error(w, "invalid repo", 500)
+	comments, err := s.d.ListReviewComments(rv.ID)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
 		return
 	}
-
-	comments, _ := s.d.ListReviewComments(rv.ID)
 	for _, c := range comments {
 		if c.Published {
 			continue
 		}
-		commitID := rv.CommitSHA
-		if commitID == "" {
-			commitID = pr.CommitSHA
-		}
-		err := s.gh.CreateReviewComment(context.Background(), parts[0], parts[1], pr.PRNumber, gh.ReviewComment{
+		err := s.gh.CreateReviewComment(context.Background(), owner, repo, pr.PRNumber, gh.ReviewComment{
 			File:     c.File,
 			Line:     c.Line,
 			Message:  c.Message,
-			CommitID: commitID,
+			CommitID: rv.CommitSHA,
 		})
 		if err != nil {
 			log.Printf("web: failed to post comment: %v", err)

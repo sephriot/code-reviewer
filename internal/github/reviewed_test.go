@@ -107,13 +107,14 @@ func TestSubmitReviewReturnsGitHubReviewID(t *testing.T) {
 }
 
 func TestSubmitReviewPublishesChangesRequestedEvent(t *testing.T) {
-	var event string
+	var event, commit string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body gogh.PullRequestReviewRequest
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
 		event = body.GetEvent()
+		commit = body.GetCommitID()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(&gogh.PullRequestReview{ID: gogh.Int64(988)})
@@ -122,12 +123,13 @@ func TestSubmitReviewPublishesChangesRequestedEvent(t *testing.T) {
 
 	client := testClient(t, srv, "alice")
 	if _, err := client.SubmitReview(context.Background(), "acme", "repo", 1, ReviewSubmission{
-		Outcome: "changes_requested",
+		Outcome:  "changes_requested",
+		CommitID: "reviewed-head",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if event != "REQUEST_CHANGES" {
-		t.Fatalf("event = %q, want REQUEST_CHANGES", event)
+	if event != "REQUEST_CHANGES" || commit != "reviewed-head" {
+		t.Fatalf("event = %q, commit = %q", event, commit)
 	}
 }
 

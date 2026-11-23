@@ -89,13 +89,15 @@ func run(ctx context.Context) error {
 	reactor := review.NewReactor(cfg, database, ghClient, runner, eventBridge2)
 	webServer.SetQueueCanceller(reactor)
 	webServer.SetNotifier(notifier)
-	sc := scanner.New(cfg, ghClient, database, func() {
+	wakeQueue := func() {
 		go func() {
 			if err := reactor.ProcessQueue(ctx); err != nil {
 				log.Printf("reactor: queue error: %v", err)
 			}
 		}()
-	})
+	}
+	webServer.SetQueueWakeup(wakeQueue)
+	sc := scanner.New(cfg, ghClient, database, wakeQueue)
 	sc.SetQueueCanceller(reactor)
 
 	log.Printf("scan: next run in %v", cfg.PollInterval)

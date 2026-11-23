@@ -3,7 +3,9 @@ package review
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"slices"
 	"sync"
 
 	"github.com/sephriot/code-reviewer/internal/config"
@@ -95,11 +97,54 @@ func (r *Reactor) clearActive(id int64) {
 	}
 }
 
-func (r *Reactor) doRunReview(ctx context.Context, pr db.PullRequest, promptPath string) (*ReviewResult, error) {
+func (r *Reactor) doRunReview(ctx context.Context, pr db.PullRequest, promptPath string, rr *db.ReviewRequest) (*ReviewResult, error) {
+	var followUp *followUpContext
+	if rr.ParentReviewID != nil {
+		var err error
+		followUp, err = r.loadFollowUp(rr)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if r.runReview != nil {
 		return r.runReview(ctx, pr, promptPath)
 	}
-	return r.runner.RunReview(ctx, pr, promptPath)
+	return r.runner.runReview(ctx, pr, promptPath, followUp)
+}
+
+func (r *Reactor) loadFollowUp(rr *db.ReviewRequest) (*followUpContext, error) {
+	followUp := &followUpContext{Prompt: rr.FollowUpPrompt}
+	for id := rr.ParentReviewID; id != nil; {
+		prior, err := r.db.GetReview(*id)
+		if err != nil {
+			return nil, err
+		}
+		if prior == nil || prior.PullRequestID != rr.PullRequestID || prior.CommitSHA != rr.CommitSHA {
+			return nil, fmt.Errorf("follow-up review %d is unavailable for this commit", *id)
+		}
+		request, err := r.db.GetReviewRequestIncludingTerminal(prior.ReviewRequestID)
+		if err != nil {
+			return nil, err
+		}
+		if request == nil || (request.ParentReviewID != nil && *request.ParentReviewID >= *id) {
+			return nil, fmt.Errorf("follow-up history is incomplete for review %d", *id)
+		}
+		comments, err := r.db.ListReviewComments(prior.ID)
+		if err != nil {
+			return nil, err
+		}
+		entry := followUpReview{
+			Prompt: request.FollowUpPrompt, Outcome: prior.Outcome, Summary: prior.Summary,
+			GeneralComment: prior.GeneralComment,
+		}
+		for _, c := range comments {
+			entry.Comments = append(entry.Comments, ToolComment{File: c.File, Line: c.Line, Message: c.Message})
+		}
+		followUp.History = append(followUp.History, entry)
+		id = request.ParentReviewID
+	}
+	slices.Reverse(followUp.History)
+	return followUp, nil
 }
 
 func (r *Reactor) ProcessQueue(ctx context.Context) error {
@@ -164,7 +209,7 @@ func (r *Reactor) ProcessQueue(ctx context.Context) error {
 
 		reviewCtx, cancel := context.WithCancel(ctx)
 		r.setActive(rr.ID, cancel)
-		result, err := r.doRunReview(reviewCtx, *pr, promptPath)
+		result, err := r.doRunReview(reviewCtx, *pr, promptPath, rr)
 		cancel()
 		r.clearActive(rr.ID)
 

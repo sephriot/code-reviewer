@@ -16,6 +16,7 @@ var ErrActiveReviewRequestExists = errors.New("active review request already exi
 var ErrReviewNotEligible = errors.New("pull request is not eligible for review")
 
 const prSelectColumns = `id, repo, pr_number, title, author, commit_sha, draft, state, needs_review, is_outdated, created_at, updated_at, deleted_at, filtered_reason, gh_updated_at, is_assigned, effective_review_id, effective_review_state, additions, deletions`
+const requestSelectColumns = `id, pull_request_id, status, commit_sha, parent_review_id, follow_up_prompt, created_at, updated_at, deleted_at`
 
 type scanTime time.Time
 
@@ -182,6 +183,14 @@ func migrate(db *sql.DB) error {
 	db.Exec("ALTER TABLE pull_requests ADD COLUMN deletions INTEGER")
 	db.Exec("ALTER TABLE reviews ADD COLUMN github_review_id INTEGER")
 	db.Exec("ALTER TABLE review_requests ADD COLUMN commit_sha TEXT NOT NULL DEFAULT ''")
+	for _, statement := range []string{
+		"ALTER TABLE review_requests ADD COLUMN parent_review_id INTEGER REFERENCES reviews(id)",
+		"ALTER TABLE review_requests ADD COLUMN follow_up_prompt TEXT NOT NULL DEFAULT ''",
+	} {
+		if _, err := db.Exec(statement); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+			return err
+		}
+	}
 	if _, err := db.Exec(`UPDATE review_requests SET status = 'canceled', updated_at = datetime('now') WHERE status IN ('pending', 'in_progress') AND commit_sha = ''`); err != nil {
 		return err
 	}
@@ -607,45 +616,11 @@ func (d *DB) ApplyReconciliation(change ReconciliationChange) (ReconciliationRes
 }
 
 func (d *DB) GetPendingRequestByPR(prID int64) (*ReviewRequest, error) {
-	row := d.QueryRow("SELECT id, pull_request_id, status, commit_sha, created_at, updated_at, deleted_at FROM review_requests WHERE pull_request_id = ? AND deleted_at IS NULL AND status IN ('pending', 'in_progress') ORDER BY created_at ASC LIMIT 1", prID)
-	var rr ReviewRequest
-	var createdAt scanTime
-	var updatedAt scanTime
-	var deletedAt nullScanTime
-	err := row.Scan(&rr.ID, &rr.PullRequestID, &rr.Status, &rr.CommitSHA, &createdAt, &updatedAt, &deletedAt)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	rr.CreatedAt = time.Time(createdAt)
-	rr.UpdatedAt = time.Time(updatedAt)
-	if deletedAt.Valid {
-		rr.DeletedAt = &deletedAt.Time
-	}
-	return &rr, nil
+	return scanReviewRequest(d.QueryRow("SELECT "+requestSelectColumns+" FROM review_requests WHERE pull_request_id = ? AND deleted_at IS NULL AND status IN ('pending', 'in_progress') ORDER BY created_at ASC, id ASC LIMIT 1", prID))
 }
 
 func (d *DB) GetNextPendingReviewRequest() (*ReviewRequest, error) {
-	row := d.QueryRow("SELECT id, pull_request_id, status, commit_sha, created_at, updated_at, deleted_at FROM review_requests WHERE status = 'pending' AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM review_requests WHERE status = 'in_progress' AND deleted_at IS NULL) ORDER BY created_at ASC LIMIT 1")
-	var rr ReviewRequest
-	var createdAt scanTime
-	var updatedAt scanTime
-	var deletedAt nullScanTime
-	err := row.Scan(&rr.ID, &rr.PullRequestID, &rr.Status, &rr.CommitSHA, &createdAt, &updatedAt, &deletedAt)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	rr.CreatedAt = time.Time(createdAt)
-	rr.UpdatedAt = time.Time(updatedAt)
-	if deletedAt.Valid {
-		rr.DeletedAt = &deletedAt.Time
-	}
-	return &rr, nil
+	return scanReviewRequest(d.QueryRow("SELECT " + requestSelectColumns + " FROM review_requests WHERE status = 'pending' AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM review_requests WHERE status = 'in_progress' AND deleted_at IS NULL) ORDER BY created_at ASC, id ASC LIMIT 1"))
 }
 
 func (d *DB) ResetStaleReviewRequests(timeout time.Duration) (int64, error) {
@@ -698,21 +673,21 @@ func (d *DB) CancelActiveReviewRequest(id int64, status string) error {
 }
 
 func (d *DB) GetReviewRequest(id int64) (*ReviewRequest, error) {
-	row := d.QueryRow("SELECT id, pull_request_id, status, commit_sha, created_at, updated_at, deleted_at FROM review_requests WHERE id = ? AND deleted_at IS NULL AND status IN ('pending', 'in_progress')", id)
+	row := d.QueryRow("SELECT "+requestSelectColumns+" FROM review_requests WHERE id = ? AND deleted_at IS NULL AND status IN ('pending', 'in_progress')", id)
 	return scanReviewRequest(row)
 }
 
 func (d *DB) GetReviewRequestIncludingTerminal(id int64) (*ReviewRequest, error) {
-	row := d.QueryRow("SELECT id, pull_request_id, status, commit_sha, created_at, updated_at, deleted_at FROM review_requests WHERE id = ? AND deleted_at IS NULL", id)
+	row := d.QueryRow("SELECT "+requestSelectColumns+" FROM review_requests WHERE id = ? AND deleted_at IS NULL", id)
 	return scanReviewRequest(row)
 }
 
-func scanReviewRequest(row *sql.Row) (*ReviewRequest, error) {
+func scanReviewRequest(scanner interface{ Scan(...any) error }) (*ReviewRequest, error) {
 	var rr ReviewRequest
 	var createdAt scanTime
 	var updatedAt scanTime
 	var deletedAt nullScanTime
-	err := row.Scan(&rr.ID, &rr.PullRequestID, &rr.Status, &rr.CommitSHA, &createdAt, &updatedAt, &deletedAt)
+	err := scanner.Scan(&rr.ID, &rr.PullRequestID, &rr.Status, &rr.CommitSHA, &rr.ParentReviewID, &rr.FollowUpPrompt, &createdAt, &updatedAt, &deletedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -755,7 +730,7 @@ func (d *DB) SoftDeleteReviewRequest(id int64) error {
 }
 
 func (d *DB) ListReviewRequests() ([]ReviewRequest, error) {
-	rows, err := d.Query("SELECT id, pull_request_id, status, commit_sha, created_at, updated_at, deleted_at FROM review_requests WHERE deleted_at IS NULL AND status IN ('pending', 'in_progress') ORDER BY created_at DESC")
+	rows, err := d.Query("SELECT " + requestSelectColumns + " FROM review_requests WHERE deleted_at IS NULL AND status IN ('pending', 'in_progress') ORDER BY created_at DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -765,7 +740,7 @@ func (d *DB) ListReviewRequests() ([]ReviewRequest, error) {
 
 func (d *DB) ListReviewRequestsForPR(prID int64) ([]ReviewRequest, error) {
 	rows, err := d.Query(
-		"SELECT id, pull_request_id, status, commit_sha, created_at, updated_at, deleted_at FROM review_requests WHERE pull_request_id = ? AND deleted_at IS NULL ORDER BY created_at ASC, id ASC",
+		"SELECT "+requestSelectColumns+" FROM review_requests WHERE pull_request_id = ? AND deleted_at IS NULL ORDER BY created_at ASC, id ASC",
 		prID,
 	)
 	if err != nil {
@@ -778,20 +753,11 @@ func (d *DB) ListReviewRequestsForPR(prID int64) ([]ReviewRequest, error) {
 func scanReviewRequests(rows *sql.Rows) ([]ReviewRequest, error) {
 	var rrs []ReviewRequest
 	for rows.Next() {
-		var rr ReviewRequest
-		var createdAt scanTime
-		var updatedAt scanTime
-		var deletedAt nullScanTime
-		err := rows.Scan(&rr.ID, &rr.PullRequestID, &rr.Status, &rr.CommitSHA, &createdAt, &updatedAt, &deletedAt)
+		rr, err := scanReviewRequest(rows)
 		if err != nil {
 			return nil, err
 		}
-		rr.CreatedAt = time.Time(createdAt)
-		rr.UpdatedAt = time.Time(updatedAt)
-		if deletedAt.Valid {
-			rr.DeletedAt = &deletedAt.Time
-		}
-		rrs = append(rrs, rr)
+		rrs = append(rrs, *rr)
 	}
 	return rrs, rows.Err()
 }
@@ -982,7 +948,7 @@ func (d *DB) GetLatestReviewByPR(prID int64) (*Review, error) {
 }
 
 func (d *DB) ListReviewsForPR(prID int64) ([]Review, error) {
-	rows, err := d.Query("SELECT id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id FROM reviews WHERE pull_request_id = ? AND deleted_at IS NULL ORDER BY created_at DESC", prID)
+	rows, err := d.Query("SELECT id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id FROM reviews WHERE pull_request_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC", prID)
 	if err != nil {
 		return nil, err
 	}

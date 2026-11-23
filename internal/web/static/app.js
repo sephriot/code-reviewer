@@ -148,6 +148,14 @@ async function runAction(url, opts) {
 }
 
 function handleEvent(event) {
+  const followUp = document.querySelector('[data-follow-up-pr]');
+  if (followUp && event.PR && Number(followUp.dataset.followUpPr) === event.PR.id) {
+    if (event.Type === 'review_start') {
+      followUp.querySelector('strong').textContent = 'Follow-up running';
+    } else if (['review_success', 'review_fail', 'review_cancel', 'human_review_needed', 'changes_requested'].includes(event.Type)) {
+      location.reload();
+    }
+  }
   const msg = event.Message || event.Type;
   const title = 'Code Reviewer';
 

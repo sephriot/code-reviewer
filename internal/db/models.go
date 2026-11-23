@@ -33,13 +33,15 @@ func (pr PullRequest) LinesChanged() int {
 }
 
 type ReviewRequest struct {
-	ID            int64      `json:"id"`
-	PullRequestID int64      `json:"pull_request_id"`
-	Status        string     `json:"status"`
-	CommitSHA     string     `json:"commit_sha"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-	DeletedAt     *time.Time `json:"deleted_at,omitempty"`
+	ID             int64      `json:"id"`
+	PullRequestID  int64      `json:"pull_request_id"`
+	Status         string     `json:"status"`
+	CommitSHA      string     `json:"commit_sha"`
+	ParentReviewID *int64     `json:"parent_review_id,omitempty"`
+	FollowUpPrompt string     `json:"follow_up_prompt,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+	DeletedAt      *time.Time `json:"deleted_at,omitempty"`
 }
 
 type Review struct {
