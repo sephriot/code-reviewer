@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,6 +131,70 @@ func TestSubmitReviewPublishesChangesRequestedEvent(t *testing.T) {
 	}
 	if event != "REQUEST_CHANGES" || commit != "reviewed-head" {
 		t.Fatalf("event = %q, commit = %q", event, commit)
+	}
+}
+
+func TestSubmitReviewIncludesOffDiffCommentInBody(t *testing.T) {
+	const file = "worker.go"
+	const patch = "@@ -449,2 +453,3 @@\n context\n-old\n+replacement\n+added\n@@ -458 +464,4 @@\n context\n+more\n+more\n+last"
+	var posted gogh.PullRequestReviewRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/repo/pulls/1/files":
+			_ = json.NewEncoder(w).Encode([]gogh.CommitFile{{Filename: gogh.String(file), Patch: gogh.String(patch)}})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/repo/pulls/1/reviews":
+			if err := json.NewDecoder(r.Body).Decode(&posted); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			for _, comment := range posted.Comments {
+				switch comment.GetLine() {
+				case 453, 455, 467:
+				default:
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					_, _ = w.Write([]byte(`{"errors":[{"message":"Line could not be resolved"}]}`))
+					return
+				}
+			}
+			_ = json.NewEncoder(w).Encode(&gogh.PullRequestReview{ID: gogh.Int64(989)})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := testClient(t, srv, "alice")
+	id, err := client.SubmitReview(context.Background(), "acme", "repo", 1, ReviewSubmission{
+		Outcome:  "changes_requested",
+		Body:     "Review summary",
+		CommitID: "reviewed-head",
+		Comments: []ReviewComment{
+			{File: file, Line: 467, Message: "Later hunk feedback"},
+			{File: file, Line: 450, Message: "Off-diff feedback"},
+			{File: file, Line: 455, Message: "Added line feedback"},
+			{File: file, Line: 453, Message: "Context line feedback"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != 989 || posted.GetEvent() != "REQUEST_CHANGES" || posted.GetCommitID() != "reviewed-head" {
+		t.Fatalf("review id = %d, event = %q, commit = %q", id, posted.GetEvent(), posted.GetCommitID())
+	}
+	if body := posted.GetBody(); !strings.HasPrefix(body, "Review summary") ||
+		!strings.Contains(body, "worker.go:450") || !strings.Contains(body, "Off-diff feedback") {
+		t.Fatalf("review body = %q, want summary and off-diff feedback with its location", body)
+	}
+	if len(posted.Comments) != 3 {
+		t.Fatalf("got %d inline comments, want 3", len(posted.Comments))
+	}
+	for i, line := range []int{467, 455, 453} {
+		comment := posted.Comments[i]
+		if comment.GetPath() != file || comment.GetLine() != line || comment.GetSide() != "RIGHT" {
+			t.Errorf("inline comment %d = %v, want %s:%d on the right", i, comment, file, line)
+		}
 	}
 }
 

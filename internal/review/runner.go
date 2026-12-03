@@ -86,7 +86,7 @@ Quality Thresholds:
 - REQUEST_CHANGES: Code that has fixable issues preventing safe deployment
 - REQUIRES_HUMAN_REVIEW: Code that needs specialized expertise or represents significant risk
 
-For inline comments, the "line" field must be the actual line number in the new version of the file.`
+For inline comments, use lines shown as additions or context in the pull request diff. The "line" field is the line number in the new version of the file. Put feedback about other lines in the review body ("comment"), with the file path and line number.`
 
 func (r *Runner) runReview(ctx context.Context, pr db.PullRequest, promptPath string, followUp *followUpContext) (*ReviewResult, error) {
 	prompt, err := os.ReadFile(promptPath)

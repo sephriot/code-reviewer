@@ -85,7 +85,7 @@
       </form>
       {{end}}
       <div class="review-actions">
-        <button type="button" onclick="confirmAction('Publish full review to GitHub? This cannot be undone.', function() { publishReview({{$rv.Review.ID}}) })" class="btn btn-sm">Publish full review</button>
+        <button type="button" onclick="confirmAction('Publish full review to GitHub? Feedback on lines outside the diff will appear in the review body.', function() { publishReview({{$rv.Review.ID}}) })" class="btn btn-sm">Publish full review</button>
         <button type="button" onclick="confirmAction('Publish inline comments to GitHub?', function() { publishComments({{$rv.Review.ID}}) })" class="btn btn-sm btn-secondary">Publish comments only</button>
       </div>
       {{end}}

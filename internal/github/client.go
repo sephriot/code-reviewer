@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -305,14 +307,8 @@ func (c *Client) SubmitReview(ctx context.Context, owner, repo string, number in
 	if submission.CommitID != "" {
 		review.CommitID = &submission.CommitID
 	}
-	for _, c := range submission.Comments {
-		body := c.Message
-		review.Comments = append(review.Comments, &github.DraftReviewComment{
-			Path: &c.File,
-			Body: &body,
-			Line: &c.Line,
-			Side: github.String("RIGHT"),
-		})
+	if err := c.addReviewComments(ctx, owner, repo, number, review, submission.Comments); err != nil {
+		return 0, err
 	}
 
 	created, _, err := c.PullRequests.CreateReview(ctx, owner, repo, number, review)
@@ -321,6 +317,77 @@ func (c *Client) SubmitReview(ctx context.Context, owner, repo string, number in
 	}
 	log.Printf("submitted review for %s/%s#%d (event=%s, comments=%d)", owner, repo, number, event, len(submission.Comments))
 	return created.GetID(), nil
+}
+
+func (c *Client) addReviewComments(ctx context.Context, owner, repo string, number int, review *github.PullRequestReviewRequest, comments []ReviewComment) error {
+	if len(comments) == 0 {
+		return nil
+	}
+
+	patches := make(map[string]string)
+	opts := &github.ListOptions{PerPage: 100}
+	for {
+		files, resp, err := c.PullRequests.ListFiles(ctx, owner, repo, number, opts)
+		if err != nil {
+			return fmt.Errorf("list changed files for %s/%s#%d: %w", owner, repo, number, err)
+		}
+		for _, file := range files {
+			patches[file.GetFilename()] = file.GetPatch()
+		}
+		if resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
+	}
+
+	var body strings.Builder
+	body.WriteString(review.GetBody())
+	for _, comment := range comments {
+		if !patchContainsRightLine(patches[comment.File], comment.Line) {
+			if body.Len() > 0 {
+				body.WriteString("\n\n")
+			}
+			fmt.Fprintf(&body, "**`%s:%d`**\n\n%s", comment.File, comment.Line, comment.Message)
+			continue
+		}
+		review.Comments = append(review.Comments, &github.DraftReviewComment{
+			Path: &comment.File,
+			Body: &comment.Message,
+			Line: &comment.Line,
+			Side: github.String("RIGHT"),
+		})
+	}
+	review.Body = github.String(body.String())
+	return nil
+}
+
+var hunkHeader = regexp.MustCompile(`^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@`)
+
+func patchContainsRightLine(patch string, target int) bool {
+	nextLine := 0
+	for line := range strings.SplitSeq(patch, "\n") {
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case '@':
+			nextLine = 0
+			if match := hunkHeader.FindStringSubmatch(line); match != nil {
+				start, err := strconv.Atoi(match[1])
+				if err == nil {
+					nextLine = start
+				}
+			}
+		case ' ', '+':
+			if nextLine > 0 {
+				if nextLine == target {
+					return true
+				}
+				nextLine++
+			}
+		}
+	}
+	return false
 }
 
 func (c *Client) CreatePRComment(ctx context.Context, owner, repo string, number int, body string) error {
