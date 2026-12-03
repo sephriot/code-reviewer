@@ -18,6 +18,7 @@ type Config struct {
 	GithubUsername   string        `yaml:"github_username"`
 	ReviewTool       string        `yaml:"review_tool"`
 	ClaudeModel      string        `yaml:"claude_model"`
+	CodexModel       string        `yaml:"codex_model"`
 	ReviewAgentArgv  []string      `yaml:"review_agent_argv"`
 	ReviewEffort     string        `yaml:"review_effort"`
 	ReviewTimeout    time.Duration `yaml:"review_timeout"`
@@ -149,6 +150,9 @@ func (c *Config) loadEnv() error {
 	}
 	if v, ok := os.LookupEnv("CLAUDE_MODEL"); ok {
 		c.ClaudeModel = v
+	}
+	if v, ok := os.LookupEnv("CODEX_MODEL"); ok {
+		c.CodexModel = v
 	}
 	if v, ok := os.LookupEnv("REVIEW_AGENT_ARGV"); ok {
 		argv, err := parseAgentArgv(v)

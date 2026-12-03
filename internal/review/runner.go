@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -311,8 +312,94 @@ func (r *Runner) readClaudeStreamJSON(stdout io.Reader) (string, error) {
 }
 
 func (r *Runner) execCodex(ctx context.Context, prompt string) (string, error) {
-	_ = prompt
-	return "", fmt.Errorf("CODEX tool not yet implemented")
+	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check"}
+	if r.cfg.CodexModel != "" {
+		args = append(args, "--model", r.cfg.CodexModel)
+	}
+	args = append(args, "-")
+	log.Printf("runner: executing codex %v", args)
+	cmd := exec.CommandContext(ctx, "codex", args...)
+	cmd.Stdin = strings.NewReader(prompt)
+	cmd.Stderr = log.Writer()
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", fmt.Errorf("codex stdout pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("codex start: %w", err)
+	}
+	startedAt := time.Now()
+	emitRunnerStatus("codex", "started (pid=%d)", cmd.Process.Pid)
+
+	stopClosing := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	defer stopClosing()
+	result, streamErr := r.readCodexStreamJSON(stdout)
+	_ = stdout.Close()
+	err = errors.Join(cmd.Wait(), streamErr)
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		emitRunnerStatus("codex", "failed: %v", err)
+		return "", fmt.Errorf("codex execution: %w", err)
+	}
+	logRunnerOutput("codex", result)
+	emitRunnerStatus("codex", "completed in %s (result_bytes=%d)", time.Since(startedAt).Round(time.Millisecond), len(result))
+	return result, nil
+}
+
+func (r *Runner) readCodexStreamJSON(stdout io.Reader) (string, error) {
+	var result, lastError string
+	completed := false
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
+	for scanner.Scan() {
+		var event struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+			Error   struct {
+				Message string `json:"message"`
+			} `json:"error"`
+			Item struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"item"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
+			return "", fmt.Errorf("decode stream event: %w", err)
+		}
+		switch event.Type {
+		case "item.completed":
+			switch event.Item.Type {
+			case "agent_message":
+				result = event.Item.Text
+			case "reasoning":
+				if r.cfg.ShowThinking {
+					log.Printf("runner: codex thinking: %s", event.Item.Text)
+				}
+			}
+		case "turn.completed":
+			completed = true
+		case "turn.failed":
+			return "", fmt.Errorf("turn failed: %s", event.Error.Message)
+		case "error":
+			lastError = event.Message
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("stream read: %w", err)
+	}
+	if !completed {
+		if lastError != "" {
+			return "", errors.New(lastError)
+		}
+		return "", errors.New("stream ended before the turn completed")
+	}
+	if strings.TrimSpace(result) == "" {
+		return "", errors.New("stream ended without a final agent message")
+	}
+	return result, nil
 }
 
 func (r *Runner) agentArgs() []string {

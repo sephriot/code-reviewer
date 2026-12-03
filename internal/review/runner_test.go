@@ -2,11 +2,14 @@ package review
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sephriot/code-reviewer/internal/config"
 	"github.com/sephriot/code-reviewer/internal/db"
@@ -35,6 +38,85 @@ func TestReadClaudeStreamJSON(t *testing.T) {
 	}
 	if want := `{"action":"approve_without_comment"}`; got != want {
 		t.Fatalf("readClaudeStreamJSON() = %q, want %q", got, want)
+	}
+}
+
+func TestRunCodexReview(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	write := func(name, contents string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(contents), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("codex", `#!/bin/sh
+set -e
+printf '%s\n' "$@" > args
+cat > input
+cat stream
+`, 0700)
+	write("prompt", "Review the diff", 0600)
+
+	logFile, err := os.Create("log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldWriter := log.Writer()
+	log.SetOutput(logFile)
+	t.Cleanup(func() {
+		log.SetOutput(oldWriter)
+		_ = logFile.Close()
+	})
+
+	runner := NewRunner(&config.Config{
+		ReviewTool: "CODEX", CodexModel: "test-model", ShowThinking: true, ReviewTimeout: 5 * time.Second,
+	})
+	pr := db.PullRequest{ID: 1, Repo: "org/repo", PRNumber: 15, CommitSHA: "test-head"}
+	followUp := &followUpContext{Prompt: "Recheck the previous finding"}
+	stream := `{"type":"item.completed","item":{"type":"agent_message","text":"Checking the diff."}}
+{"type":"item.completed","item":{"type":"reasoning","text":"Checking the changed caller."}}
+{"type":"item.completed","item":{"type":"agent_message","text":"{\"action\":\"request_changes\",\"summary\":\"Fix the caller.\",\"comments\":[{\"file\":\"main.go\",\"line\":42,\"message\":\"Check the return value.\"}]}"}}
+`
+	write("stream", stream+`{"type":"turn.completed","usage":{}}`, 0600)
+	result, err := runner.runReview(context.Background(), pr, "prompt", followUp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Review.Outcome != db.ReviewOutcomeChangesRequested || result.Review.GeneralComment != "Fix the caller." {
+		t.Fatalf("unexpected review: %+v", result.Review)
+	}
+	if want := (ToolComment{File: "main.go", Line: 42, Message: "Check the return value."}); len(result.Comments) != 1 || result.Comments[0] != want {
+		t.Fatalf("comments = %#v, want %#v", result.Comments, want)
+	}
+	args, err := os.ReadFile("args")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "exec\n--json\n--ephemeral\n--skip-git-repo-check\n--model\ntest-model\n-\n"; string(args) != want {
+		t.Fatalf("args = %q, want %q", args, want)
+	}
+	input, err := os.ReadFile("input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"https://github.com/org/repo/pull/15", "Review the diff", followUp.Prompt, outputFormatPrompt} {
+		if !strings.Contains(string(input), want) {
+			t.Errorf("Codex prompt missing %q", want)
+		}
+	}
+	logs, err := os.ReadFile("log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logs), "codex thinking: Checking the changed caller.") {
+		t.Errorf("Codex reasoning summary missing from logs: %s", logs)
+	}
+
+	write("stream", stream+`{"type":"turn.failed","error":{"message":"GitHub access denied"}}`, 0600)
+	if _, err := runner.runReview(context.Background(), pr, "prompt", nil); err == nil || !strings.Contains(err.Error(), "GitHub access denied") {
+		t.Fatalf("failed Codex turn returned %v", err)
 	}
 }
 
