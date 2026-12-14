@@ -184,6 +184,7 @@ func migrate(db *sql.DB) error {
 	db.Exec("ALTER TABLE reviews ADD COLUMN github_review_id INTEGER")
 	db.Exec("ALTER TABLE review_requests ADD COLUMN commit_sha TEXT NOT NULL DEFAULT ''")
 	for _, statement := range []string{
+		"ALTER TABLE reviews ADD COLUMN codex_thread_id TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE review_requests ADD COLUMN parent_review_id INTEGER REFERENCES reviews(id)",
 		"ALTER TABLE review_requests ADD COLUMN follow_up_prompt TEXT NOT NULL DEFAULT ''",
 	} {
@@ -846,8 +847,8 @@ func (d *DB) SaveReviewResult(
 	}
 
 	res, err := tx.Exec(
-		`INSERT INTO reviews (pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment) VALUES (?, ?, ?, ?, ?, ?)`,
-		prID, requestID, review.Outcome, commitSHA, review.Summary, review.GeneralComment,
+		`INSERT INTO reviews (pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, codex_thread_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		prID, requestID, review.Outcome, commitSHA, review.Summary, review.GeneralComment, review.CodexThreadID,
 	)
 	if err != nil {
 		return 0, false, err
@@ -885,13 +886,15 @@ func (d *DB) SaveReviewResult(
 }
 
 func (d *DB) CreateReview(r Review) (int64, error) {
-	res, err := d.Exec(`INSERT INTO reviews (pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment) VALUES (?, ?, ?, ?, ?, ?)`,
-		r.PullRequestID, r.ReviewRequestID, r.Outcome, r.CommitSHA, r.Summary, r.GeneralComment)
+	res, err := d.Exec(`INSERT INTO reviews (pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, codex_thread_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		r.PullRequestID, r.ReviewRequestID, r.Outcome, r.CommitSHA, r.Summary, r.GeneralComment, r.CodexThreadID)
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
 }
+
+const reviewColumns = "id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id, codex_thread_id"
 
 func (d *DB) scanReview(scanner func(dest ...interface{}) error) (Review, error) {
 	var r Review
@@ -899,7 +902,7 @@ func (d *DB) scanReview(scanner func(dest ...interface{}) error) (Review, error)
 	var updatedAt scanTime
 	var deletedAt nullScanTime
 	var githubReviewID sql.NullInt64
-	err := scanner(&r.ID, &r.PullRequestID, &r.ReviewRequestID, &r.Outcome, &r.CommitSHA, &r.Summary, &r.GeneralComment, &r.Published, &createdAt, &updatedAt, &deletedAt, &githubReviewID)
+	err := scanner(&r.ID, &r.PullRequestID, &r.ReviewRequestID, &r.Outcome, &r.CommitSHA, &r.Summary, &r.GeneralComment, &r.Published, &createdAt, &updatedAt, &deletedAt, &githubReviewID, &r.CodexThreadID)
 	if err != nil {
 		return r, err
 	}
@@ -915,7 +918,7 @@ func (d *DB) scanReview(scanner func(dest ...interface{}) error) (Review, error)
 }
 
 func (d *DB) GetReview(id int64) (*Review, error) {
-	r, err := d.scanReview(d.QueryRow("SELECT id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id FROM reviews WHERE id = ? AND deleted_at IS NULL", id).Scan)
+	r, err := d.scanReview(d.QueryRow("SELECT "+reviewColumns+" FROM reviews WHERE id = ? AND deleted_at IS NULL", id).Scan)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -926,7 +929,7 @@ func (d *DB) GetReview(id int64) (*Review, error) {
 }
 
 func (d *DB) GetReviewByRequestID(requestID int64) (*Review, error) {
-	r, err := d.scanReview(d.QueryRow("SELECT id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id FROM reviews WHERE review_request_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", requestID).Scan)
+	r, err := d.scanReview(d.QueryRow("SELECT "+reviewColumns+" FROM reviews WHERE review_request_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", requestID).Scan)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -937,7 +940,7 @@ func (d *DB) GetReviewByRequestID(requestID int64) (*Review, error) {
 }
 
 func (d *DB) GetLatestReviewByPR(prID int64) (*Review, error) {
-	r, err := d.scanReview(d.QueryRow("SELECT id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id FROM reviews WHERE pull_request_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", prID).Scan)
+	r, err := d.scanReview(d.QueryRow("SELECT "+reviewColumns+" FROM reviews WHERE pull_request_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", prID).Scan)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -948,7 +951,7 @@ func (d *DB) GetLatestReviewByPR(prID int64) (*Review, error) {
 }
 
 func (d *DB) ListReviewsForPR(prID int64) ([]Review, error) {
-	rows, err := d.Query("SELECT id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id FROM reviews WHERE pull_request_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC", prID)
+	rows, err := d.Query("SELECT "+reviewColumns+" FROM reviews WHERE pull_request_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC", prID)
 	if err != nil {
 		return nil, err
 	}
@@ -974,7 +977,7 @@ func (d *DB) PublishReview(id int64, githubReviewID ...int64) error {
 }
 
 func (d *DB) GetReviewByGitHubID(githubReviewID int64) (*Review, error) {
-	r, err := d.scanReview(d.QueryRow("SELECT id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id FROM reviews WHERE github_review_id = ? AND deleted_at IS NULL", githubReviewID).Scan)
+	r, err := d.scanReview(d.QueryRow("SELECT "+reviewColumns+" FROM reviews WHERE github_review_id = ? AND deleted_at IS NULL", githubReviewID).Scan)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

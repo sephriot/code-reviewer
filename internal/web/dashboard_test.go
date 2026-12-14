@@ -446,18 +446,22 @@ func TestPRDetailKeepsPublishedReviewReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reviewID, err := d.CreateReview(db.Review{
-		PullRequestID: prID, ReviewRequestID: requestID,
-		Outcome: db.ReviewOutcomeChangesRequested, CommitSHA: "sha15",
-		Summary: "Review summary", GeneralComment: "Review body",
-	})
-	if err != nil {
-		t.Fatal(err)
+	if claimed, err := d.ClaimReviewRequest(requestID); err != nil || !claimed {
+		t.Fatalf("claim = %v, err = %v", claimed, err)
 	}
-	commentID, err := d.AddReviewComment(db.ReviewComment{ReviewID: reviewID, File: "main.go", Line: 7, Message: "Inline feedback"})
-	if err != nil {
-		t.Fatal(err)
+	const threadID = "9a7dfafb-92c7-41e7-9e45-37831255d7d1"
+	reviewID, saved, err := d.SaveReviewResult(requestID, db.Review{
+		Outcome: db.ReviewOutcomeChangesRequested, Summary: "Review summary",
+		GeneralComment: "Review body", CodexThreadID: threadID,
+	}, []db.ReviewComment{{File: "main.go", Line: 7, Message: "Inline feedback"}}, db.ReviewRequestStatusDone)
+	if err != nil || !saved {
+		t.Fatalf("review saved = %v, err = %v", saved, err)
 	}
+	comments, err := d.ListReviewComments(reviewID)
+	if err != nil || len(comments) != 1 {
+		t.Fatalf("review comments = %v, err = %v", comments, err)
+	}
+	commentID := comments[0].ID
 	if err := d.PublishReview(reviewID, 555); err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +473,7 @@ func TestPRDetailKeepsPublishedReviewReadOnly(t *testing.T) {
 		t.Fatalf("status = %d; body = %s", recorder.Code, recorder.Body.String())
 	}
 	body := recorder.Body.String()
-	for _, want := range []string{"Review summary", "Review body", "Inline feedback", `class="review-card outcome-changes_requested is-published"`, `class="published-badge">Published</span>`, `data-review-id="` + strconv.FormatInt(reviewID, 10) + `" disabled`, `data-comment-id="` + strconv.FormatInt(commentID, 10) + `" disabled`} {
+	for _, want := range []string{"Review summary", "Review body", "Inline feedback", "<code>codex resume " + threadID + "</code>", `class="review-card outcome-changes_requested is-published"`, `class="published-badge">Published</span>`, `data-review-id="` + strconv.FormatInt(reviewID, 10) + `" disabled`, `data-comment-id="` + strconv.FormatInt(commentID, 10) + `" disabled`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("published review page missing %q", want)
 		}

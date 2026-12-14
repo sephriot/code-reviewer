@@ -75,7 +75,9 @@ cat stream
 	})
 	pr := db.PullRequest{ID: 1, Repo: "org/repo", PRNumber: 15, CommitSHA: "test-head"}
 	followUp := &followUpContext{Prompt: "Recheck the previous finding"}
-	stream := `{"type":"item.completed","item":{"type":"agent_message","text":"Checking the diff."}}
+	const threadID = "9a7dfafb-92c7-41e7-9e45-37831255d7d1"
+	stream := `{"type":"thread.started","thread_id":"` + threadID + `"}
+{"type":"item.completed","item":{"type":"agent_message","text":"Checking the diff."}}
 {"type":"item.completed","item":{"type":"reasoning","text":"Checking the changed caller."}}
 {"type":"item.completed","item":{"type":"agent_message","text":"{\"action\":\"request_changes\",\"summary\":\"Fix the caller.\",\"comments\":[{\"file\":\"main.go\",\"line\":42,\"message\":\"Check the return value.\"}]}"}}
 `
@@ -87,6 +89,9 @@ cat stream
 	if result.Review.Outcome != db.ReviewOutcomeChangesRequested || result.Review.GeneralComment != "Fix the caller." {
 		t.Fatalf("unexpected review: %+v", result.Review)
 	}
+	if got := result.Review.CodexThreadID; got != threadID {
+		t.Fatalf("Codex thread ID = %q, want %q", got, threadID)
+	}
 	if want := (ToolComment{File: "main.go", Line: 42, Message: "Check the return value."}); len(result.Comments) != 1 || result.Comments[0] != want {
 		t.Fatalf("comments = %#v, want %#v", result.Comments, want)
 	}
@@ -94,7 +99,7 @@ cat stream
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "exec\n--json\n--ephemeral\n--skip-git-repo-check\n--model\ntest-model\n-\n"; string(args) != want {
+	if want := "exec\n--json\n--skip-git-repo-check\n--model\ntest-model\n-\n"; string(args) != want {
 		t.Fatalf("args = %q, want %q", args, want)
 	}
 	input, err := os.ReadFile("input")

@@ -36,6 +36,11 @@ type ReviewResult struct {
 	Comments []ToolComment
 }
 
+type toolRun struct {
+	output        string
+	codexThreadID string
+}
+
 type followUpReview struct {
 	Prompt         string        `json:"prompt,omitempty"`
 	Outcome        string        `json:"outcome"`
@@ -108,12 +113,12 @@ func (r *Runner) runReview(ctx context.Context, pr db.PullRequest, promptPath st
 	}
 	fullPrompt += "\n\n" + outputFormatPrompt
 
-	output, err := r.executeTool(ctx, fullPrompt)
+	run, err := r.executeTool(ctx, fullPrompt)
 	if err != nil {
 		return nil, err
 	}
 
-	toolOut, err := parseOutput(output)
+	toolOut, err := parseOutput(run.output)
 	if err != nil {
 		return nil, fmt.Errorf("parse tool output: %w", err)
 	}
@@ -130,26 +135,27 @@ func (r *Runner) runReview(ctx context.Context, pr db.PullRequest, promptPath st
 		Outcome:        outcome,
 		Summary:        toolOut.Summary,
 		GeneralComment: toolOut.Comment,
+		CodexThreadID:  run.codexThreadID,
 	}
 
 	return &ReviewResult{Review: review, Comments: toolOut.Comments}, nil
 }
 
-func (r *Runner) executeTool(ctx context.Context, prompt string) (string, error) {
+func (r *Runner) executeTool(ctx context.Context, prompt string) (toolRun, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.ReviewTimeout)
 	defer cancel()
 
-	tool := strings.ToUpper(r.cfg.ReviewTool)
-	switch tool {
-	case "CLAUDE":
-		return r.execClaude(ctx, prompt)
+	var output string
+	var err error
+	switch strings.ToUpper(r.cfg.ReviewTool) {
 	case "CODEX":
 		return r.execCodex(ctx, prompt)
 	case "AGENT":
-		return r.execAgent(ctx, prompt)
+		output, err = r.execAgent(ctx, prompt)
 	default:
-		return r.execClaude(ctx, prompt)
+		output, err = r.execClaude(ctx, prompt)
 	}
+	return toolRun{output: output}, err
 }
 
 func (r *Runner) execClaude(ctx context.Context, prompt string) (string, error) {
@@ -311,8 +317,8 @@ func (r *Runner) readClaudeStreamJSON(stdout io.Reader) (string, error) {
 	return resultText, nil
 }
 
-func (r *Runner) execCodex(ctx context.Context, prompt string) (string, error) {
-	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check"}
+func (r *Runner) execCodex(ctx context.Context, prompt string) (toolRun, error) {
+	args := []string{"exec", "--json", "--skip-git-repo-check"}
 	if r.cfg.CodexModel != "" {
 		args = append(args, "--model", r.cfg.CodexModel)
 	}
@@ -324,10 +330,10 @@ func (r *Runner) execCodex(ctx context.Context, prompt string) (string, error) {
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", fmt.Errorf("codex stdout pipe: %w", err)
+		return toolRun{}, fmt.Errorf("codex stdout pipe: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("codex start: %w", err)
+		return toolRun{}, fmt.Errorf("codex start: %w", err)
 	}
 	startedAt := time.Now()
 	emitRunnerStatus("codex", "started (pid=%d)", cmd.Process.Pid)
@@ -342,23 +348,25 @@ func (r *Runner) execCodex(ctx context.Context, prompt string) (string, error) {
 	}
 	if err != nil {
 		emitRunnerStatus("codex", "failed: %v", err)
-		return "", fmt.Errorf("codex execution: %w", err)
+		return toolRun{}, fmt.Errorf("codex execution: %w", err)
 	}
-	logRunnerOutput("codex", result)
-	emitRunnerStatus("codex", "completed in %s (result_bytes=%d)", time.Since(startedAt).Round(time.Millisecond), len(result))
+	logRunnerOutput("codex", result.output)
+	emitRunnerStatus("codex", "completed in %s (result_bytes=%d)", time.Since(startedAt).Round(time.Millisecond), len(result.output))
 	return result, nil
 }
 
-func (r *Runner) readCodexStreamJSON(stdout io.Reader) (string, error) {
-	var result, lastError string
+func (r *Runner) readCodexStreamJSON(stdout io.Reader) (toolRun, error) {
+	var result toolRun
+	var lastError string
 	completed := false
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
 	for scanner.Scan() {
 		var event struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-			Error   struct {
+			Type     string `json:"type"`
+			Message  string `json:"message"`
+			ThreadID string `json:"thread_id"`
+			Error    struct {
 				Message string `json:"message"`
 			} `json:"error"`
 			Item struct {
@@ -367,13 +375,15 @@ func (r *Runner) readCodexStreamJSON(stdout io.Reader) (string, error) {
 			} `json:"item"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
-			return "", fmt.Errorf("decode stream event: %w", err)
+			return toolRun{}, fmt.Errorf("decode stream event: %w", err)
 		}
 		switch event.Type {
+		case "thread.started":
+			result.codexThreadID = event.ThreadID
 		case "item.completed":
 			switch event.Item.Type {
 			case "agent_message":
-				result = event.Item.Text
+				result.output = event.Item.Text
 			case "reasoning":
 				if r.cfg.ShowThinking {
 					log.Printf("runner: codex thinking: %s", event.Item.Text)
@@ -382,22 +392,22 @@ func (r *Runner) readCodexStreamJSON(stdout io.Reader) (string, error) {
 		case "turn.completed":
 			completed = true
 		case "turn.failed":
-			return "", fmt.Errorf("turn failed: %s", event.Error.Message)
+			return toolRun{}, fmt.Errorf("turn failed: %s", event.Error.Message)
 		case "error":
 			lastError = event.Message
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return "", fmt.Errorf("stream read: %w", err)
+		return toolRun{}, fmt.Errorf("stream read: %w", err)
 	}
 	if !completed {
 		if lastError != "" {
-			return "", errors.New(lastError)
+			return toolRun{}, errors.New(lastError)
 		}
-		return "", errors.New("stream ended before the turn completed")
+		return toolRun{}, errors.New("stream ended before the turn completed")
 	}
-	if strings.TrimSpace(result) == "" {
-		return "", errors.New("stream ended without a final agent message")
+	if strings.TrimSpace(result.output) == "" {
+		return toolRun{}, errors.New("stream ended without a final agent message")
 	}
 	return result, nil
 }

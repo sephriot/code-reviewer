@@ -54,6 +54,7 @@ type Review struct {
 	GeneralComment  string     `json:"general_comment"`
 	Published       bool       `json:"published"`
 	GitHubReviewID  *int64     `json:"github_review_id,omitempty"`
+	CodexThreadID   string     `json:"codex_thread_id,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 	DeletedAt       *time.Time `json:"deleted_at,omitempty"`

@@ -36,6 +36,12 @@
         {{if $rv.Review.Published}}<span class="published-badge">Published</span>{{end}}
         <small>{{$rv.Review.CreatedAt | formatTime}}</small>
       </div>
+      {{if $rv.Review.CodexThreadID}}
+      <div class="review-summary-block">
+        <strong>Codex session</strong>
+        <code>codex resume {{$rv.Review.CodexThreadID}}</code>
+      </div>
+      {{end}}
       {{if $rv.Prompt}}
       <div class="review-summary-block">
         <strong>Follow-up prompt</strong>

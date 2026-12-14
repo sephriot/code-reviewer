@@ -42,7 +42,7 @@ Key env vars: `GITHUB_TOKEN`, `GITHUB_USERNAME`, `REVIEW_TOOL` (CLAUDE/CODEX/AGE
 
 Agent defaults to `agent --print --output-format json --trust`. To explicitly allow headless tool calls, configure `REVIEW_AGENT_ARGV` with the desired CLI permission flag, for example `--force` or `--yolo`. The default remains approval-protected.
 
-To use Codex, put the authenticated `codex` CLI on `PATH` and set `REVIEW_TOOL=CODEX`. Configure Codex with access to the pull request diffs, for example through a GitHub MCP server. Set `CODEX_MODEL` (YAML `codex_model`) to override the CLI's model and `SHOW_THINKING=true` to log reasoning summaries.
+To use Codex, put the authenticated `codex` CLI on `PATH` and set `REVIEW_TOOL=CODEX`. Configure Codex with access to the pull request diffs, for example through a GitHub MCP server. Codex saves review sessions locally, and the review page shows the command to resume each session. Set `CODEX_MODEL` (YAML `codex_model`) to override the CLI's model and `SHOW_THINKING=true` to log reasoning summaries when Codex emits them.
 
 ## Architecture
 
