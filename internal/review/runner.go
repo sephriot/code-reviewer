@@ -37,6 +37,7 @@ type ReviewResult struct {
 }
 
 type toolRun struct {
+	usage         db.ReviewUsage
 	output        string
 	codexThreadID string
 }
@@ -136,6 +137,7 @@ func (r *Runner) runReview(ctx context.Context, pr db.PullRequest, promptPath st
 		Summary:        toolOut.Summary,
 		GeneralComment: toolOut.Comment,
 		CodexThreadID:  run.codexThreadID,
+		Usage:          run.usage,
 	}
 
 	return &ReviewResult{Review: review, Comments: toolOut.Comments}, nil
@@ -145,26 +147,50 @@ func (r *Runner) executeTool(ctx context.Context, prompt string) (toolRun, error
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.ReviewTimeout)
 	defer cancel()
 
-	var output string
+	started := time.Now()
+	var run toolRun
 	var err error
 	switch strings.ToUpper(r.cfg.ReviewTool) {
 	case "CODEX":
-		return r.execCodex(ctx, prompt)
-	case "AGENT":
-		output, err = r.execAgent(ctx, prompt)
+		run, err = r.execCodex(ctx, prompt)
+		run.usage.Tool = "Codex"
+		if saved := CodexSessionUsage(run.codexThreadID, time.Now()); saved != nil {
+			if saved.Model != "" {
+				run.usage.Model = saved.Model
+			}
+			if run.usage.Tokens == 0 {
+				run.usage.Tokens = saved.Tokens
+			}
+			if run.usage.DurationMS == 0 {
+				run.usage.DurationMS = saved.DurationMS
+			}
+		}
+		if run.usage.Model == "" {
+			run.usage.Model = r.cfg.CodexModel
+		}
+	case "AGENT", "GROK":
+		run.usage.Tool = "Grok"
+		run.output, err = r.execAgent(ctx, prompt, &run.usage)
 	default:
-		output, err = r.execClaude(ctx, prompt)
+		run.usage.Tool = "Claude"
+		run.usage.Model = r.cfg.ClaudeModel
+		run.output, err = r.execClaude(ctx, prompt, &run.usage)
 	}
-	return toolRun{output: output}, err
+	if run.usage.DurationMS <= 0 {
+		run.usage.DurationMS = max(1, time.Since(started).Milliseconds())
+	}
+	return run, err
 }
 
-func (r *Runner) execClaude(ctx context.Context, prompt string) (string, error) {
+func (r *Runner) execClaude(ctx context.Context, prompt string, usage *db.ReviewUsage) (string, error) {
 	args := []string{"claude", "--print"}
 	if r.cfg.ClaudeModel != "" {
 		args = append(args, "--model", r.cfg.ClaudeModel)
 	}
 	if r.cfg.ShowThinking {
 		args = append(args, "--output-format", "stream-json", "--include-partial-messages", "--verbose")
+	} else {
+		args = append(args, "--output-format", "json")
 	}
 	log.Printf("runner: executing %v", args)
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
@@ -182,58 +208,34 @@ func (r *Runner) execClaude(ctx context.Context, prompt string) (string, error) 
 	log.Printf("runner: claude started (pid=%d)", cmd.Process.Pid)
 	emitRunnerStatus("claude", "started (pid=%d)", cmd.Process.Pid)
 
-	if r.cfg.ShowThinking {
-		result, err := r.readClaudeStreamJSON(stdout)
-		if err != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			log.Printf("runner: claude stream failed after %s: %v", time.Since(startedAt).Round(time.Millisecond), err)
-			emitRunnerStatus("claude", "failed: %v", err)
-			return "", err
-		}
-		if err := cmd.Wait(); err != nil {
-			log.Printf("runner: claude failed after %s: %v", time.Since(startedAt).Round(time.Millisecond), err)
-			emitRunnerStatus("claude", "failed: %v", err)
-			return "", fmt.Errorf("claude execution: %w\noutput: %s", err, result)
-		}
-		log.Printf("runner: claude completed in %s (result_bytes=%d)", time.Since(startedAt).Round(time.Millisecond), len(result))
-		emitRunnerStatus("claude", "completed in %s (result_bytes=%d)", time.Since(startedAt).Round(time.Millisecond), len(result))
-		return result, nil
-	}
-
-	var buf strings.Builder
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		logRunnerOutput("claude", line)
-		buf.WriteString(line)
-		buf.WriteByte('\n')
-	}
-	if err := scanner.Err(); err != nil {
+	result, err := r.readClaudeStreamJSON(stdout, usage)
+	if err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		log.Printf("runner: claude stdout failed after %s: %v", time.Since(startedAt).Round(time.Millisecond), err)
-		emitRunnerStatus("claude", "stdout failed: %v", err)
-		return "", fmt.Errorf("claude stdout read: %w", err)
+		log.Printf("runner: claude stream failed after %s: %v", time.Since(startedAt).Round(time.Millisecond), err)
+		emitRunnerStatus("claude", "failed: %v", err)
+		return "", err
 	}
 	if err := cmd.Wait(); err != nil {
 		log.Printf("runner: claude failed after %s: %v", time.Since(startedAt).Round(time.Millisecond), err)
 		emitRunnerStatus("claude", "failed: %v", err)
-		return "", fmt.Errorf("claude execution: %w\noutput: %s", err, buf.String())
+		return "", fmt.Errorf("claude execution: %w\noutput: %s", err, result)
 	}
-	log.Printf("runner: claude completed in %s (output_bytes=%d)", time.Since(startedAt).Round(time.Millisecond), buf.Len())
-	emitRunnerStatus("claude", "completed in %s (output_bytes=%d)", time.Since(startedAt).Round(time.Millisecond), buf.Len())
-	return buf.String(), nil
+	log.Printf("runner: claude completed in %s (result_bytes=%d)", time.Since(startedAt).Round(time.Millisecond), len(result))
+	emitRunnerStatus("claude", "completed in %s (result_bytes=%d)", time.Since(startedAt).Round(time.Millisecond), len(result))
+	return result, nil
 }
 
-// claudeStreamEvent matches a single --output-format stream-json line.
-type claudeStreamEvent struct {
-	Type    string `json:"type"`
-	Subtype string `json:"subtype,omitempty"`
-	Attempt int    `json:"attempt,omitempty"`
-	Result  string `json:"result,omitempty"`
-	Message *struct {
+type streamEvent struct {
+	Text       string          `json:"text"`
+	Data       json.RawMessage `json:"data"`
+	Model      string          `json:"model"`
+	StopReason string          `json:"stopReason"`
+	Type       string          `json:"type"`
+	Subtype    string          `json:"subtype,omitempty"`
+	Attempt    int             `json:"attempt,omitempty"`
+	Result     string          `json:"result,omitempty"`
+	Message    *struct {
 		Content []struct {
 			Type     string `json:"type"`
 			Thinking string `json:"thinking,omitempty"`
@@ -250,7 +252,7 @@ type claudeStreamEvent struct {
 	} `json:"event,omitempty"`
 }
 
-func (r *Runner) readClaudeStreamJSON(stdout io.Reader) (string, error) {
+func (r *Runner) readClaudeStreamJSON(stdout io.Reader, usage *db.ReviewUsage) (string, error) {
 	var resultText string
 	emittedText := false
 	scanner := bufio.NewScanner(stdout)
@@ -260,12 +262,18 @@ func (r *Runner) readClaudeStreamJSON(stdout io.Reader) (string, error) {
 		if line == "" {
 			continue
 		}
-		log.Printf("runner: claude stream: %s", line)
-		var ev claudeStreamEvent
+		if r.cfg.ShowThinking {
+			log.Printf("runner: claude stream: %s", line)
+		}
+		var ev streamEvent
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			continue
 		}
 		switch ev.Type {
+		case "system":
+			if ev.Model != "" {
+				usage.Model = ev.Model
+			}
 		case "assistant":
 			if ev.Message == nil {
 				continue
@@ -301,6 +309,7 @@ func (r *Runner) readClaudeStreamJSON(stdout io.Reader) (string, error) {
 				}
 			}
 		case "result":
+			readResultUsage(scanner.Bytes(), usage)
 			resultText = ev.Result
 			log.Printf("runner: claude result received (result_bytes=%d)", len(resultText))
 		}
@@ -390,6 +399,7 @@ func (r *Runner) readCodexStreamJSON(stdout io.Reader) (toolRun, error) {
 				}
 			}
 		case "turn.completed":
+			readResultUsage(scanner.Bytes(), &result.usage)
 			completed = true
 		case "turn.failed":
 			return toolRun{}, fmt.Errorf("turn failed: %s", event.Error.Message)
@@ -414,11 +424,18 @@ func (r *Runner) readCodexStreamJSON(stdout io.Reader) (toolRun, error) {
 
 func (r *Runner) agentArgs() []string {
 	args := []string{"agent", "--print", "--output-format", "json", "--trust"}
+	if strings.EqualFold(r.cfg.ReviewTool, "GROK") {
+		args = []string{"grok", "-p", "-", "--output-format", "json"}
+	}
 	if len(r.cfg.ReviewAgentArgv) > 0 {
 		args = append([]string(nil), r.cfg.ReviewAgentArgv...)
 	}
 	if r.cfg.ShowThinking {
-		args = setOutputFormat(args, "stream-json")
+		format := "stream-json"
+		if strings.EqualFold(r.cfg.ReviewTool, "GROK") {
+			format = "streaming-json"
+		}
+		args = setOutputFormat(args, format)
 		args = removeArg(args, "--stream-partial-output")
 	}
 	return args
@@ -450,7 +467,7 @@ func removeArg(args []string, target string) []string {
 	return filtered
 }
 
-func (r *Runner) execAgent(ctx context.Context, prompt string) (string, error) {
+func (r *Runner) execAgent(ctx context.Context, prompt string, usage *db.ReviewUsage) (string, error) {
 	args := r.agentArgs()
 	log.Printf("runner: executing %v", args)
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
@@ -468,7 +485,7 @@ func (r *Runner) execAgent(ctx context.Context, prompt string) (string, error) {
 	startedAt := time.Now()
 	log.Printf("runner: agent started (pid=%d)", cmd.Process.Pid)
 	emitRunnerStatus("agent", "started (pid=%d)", cmd.Process.Pid)
-	result, err := readAgentStreamJSON(stdout)
+	result, err := readAgentStreamJSON(stdout, usage)
 	if err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
@@ -486,9 +503,10 @@ func (r *Runner) execAgent(ctx context.Context, prompt string) (string, error) {
 	return unwrapAgentOutput(result), nil
 }
 
-func readAgentStreamJSON(stdout io.Reader) (string, error) {
+func readAgentStreamJSON(stdout io.Reader, usage *db.ReviewUsage) (string, error) {
 	var resultText string
-	var raw strings.Builder
+	var hasOutput bool
+	var text strings.Builder
 	var meta agentStreamMeta
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
@@ -497,10 +515,9 @@ func readAgentStreamJSON(stdout io.Reader) (string, error) {
 		if line == "" {
 			continue
 		}
-		raw.WriteString(line)
-		raw.WriteByte('\n')
+		hasOutput = true
 
-		var ev claudeStreamEvent
+		var ev streamEvent
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			log.Printf("runner: agent emitted non-JSON output (%d bytes)", len(line))
 			continue
@@ -510,7 +527,26 @@ func readAgentStreamJSON(stdout io.Reader) (string, error) {
 			continue
 		}
 		log.Printf("runner: agent stream: %s", line)
-		if ev.Type == "result" {
+		switch ev.Type {
+		case "system":
+			if ev.Model != "" {
+				usage.Model = ev.Model
+			}
+		case "text":
+			var chunk string
+			if json.Unmarshal(ev.Data, &chunk) == nil {
+				text.WriteString(chunk)
+			}
+		case "end":
+			resultText = text.String()
+			readResultUsage(scanner.Bytes(), usage)
+		case "":
+			if ev.StopReason != "" && ev.Text != "" {
+				resultText = ev.Text
+				readResultUsage(scanner.Bytes(), usage)
+			}
+		case "result":
+			readResultUsage(scanner.Bytes(), usage)
 			resultText = ev.Result
 			log.Printf("runner: agent result received (result_bytes=%d)", len(resultText))
 			continue
@@ -522,16 +558,16 @@ func readAgentStreamJSON(stdout io.Reader) (string, error) {
 	if resultText != "" {
 		return resultText, nil
 	}
-	if raw.Len() == 0 {
+	if !hasOutput {
 		return "", fmt.Errorf("stream ended without output")
 	}
-	log.Printf("runner: agent stream ended without result (%d bytes)", raw.Len())
+	log.Printf("runner: agent stream ended without result")
 	return "", fmt.Errorf("%s", summarizeAgentStreamMeta(meta))
 }
 
 func isAgentToolEvent(eventType string) bool {
 	switch eventType {
-	case "tool_call", "tool_result", "tool_use", "tool_use_result":
+	case "tool_call", "tool_call_update", "tool_result", "tool_use", "tool_use_result":
 		return true
 	default:
 		return false
@@ -543,7 +579,7 @@ type agentStreamMeta struct {
 	lastAssistant     string
 }
 
-func observeAgentStreamEvent(meta *agentStreamMeta, ev claudeStreamEvent) {
+func observeAgentStreamEvent(meta *agentStreamMeta, ev streamEvent) {
 	if ev.Type == "connection" && ev.Subtype == "reconnecting" && ev.Attempt > meta.reconnectAttempts {
 		meta.reconnectAttempts = ev.Attempt
 	}
@@ -582,7 +618,7 @@ func summarizeAgentStreamDump(raw string) string {
 		if line == "" {
 			continue
 		}
-		var ev claudeStreamEvent
+		var ev streamEvent
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			continue
 		}

@@ -1,4 +1,4 @@
-package web
+package review
 
 import (
 	"encoding/json"
@@ -8,20 +8,13 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/dustin/go-humanize"
 	"github.com/sephriot/code-reviewer/internal/db"
 )
 
-type codexUsage struct {
-	Model    string
-	Duration time.Duration
-	Tokens   string
-}
-
 var codexThreadID = regexp.MustCompile("^[a-fA-F0-9-]{36}$")
 
-func reviewUsage(r db.Review) *codexUsage {
-	if !codexThreadID.MatchString(r.CodexThreadID) {
+func CodexSessionUsage(threadID string, createdAt time.Time) *db.ReviewUsage {
+	if !codexThreadID.MatchString(threadID) {
 		return nil
 	}
 	home := os.Getenv("CODEX_HOME")
@@ -33,9 +26,9 @@ func reviewUsage(r db.Review) *codexUsage {
 		home = filepath.Join(dir, ".codex")
 	}
 	sessions := os.DirFS(filepath.Join(home, "sessions"))
-	day := r.CreatedAt.Local()
+	day := createdAt.Local()
 	for _, date := range []time.Time{day, day.AddDate(0, 0, -1)} {
-		paths, _ := fs.Glob(sessions, date.Format("2006/01/02")+"/rollout-*-"+r.CodexThreadID+".jsonl")
+		paths, _ := fs.Glob(sessions, date.Format("2006/01/02")+"/rollout-*-"+threadID+".jsonl")
 		if len(paths) == 1 {
 			file, err := sessions.Open(paths[0])
 			if err != nil {
@@ -48,8 +41,8 @@ func reviewUsage(r db.Review) *codexUsage {
 	return nil
 }
 
-func firstTurnUsage(dec *json.Decoder) *codexUsage {
-	var usage codexUsage
+func firstTurnUsage(dec *json.Decoder) *db.ReviewUsage {
+	usage := db.ReviewUsage{Tool: "Codex"}
 	for {
 		var event struct {
 			Type    string `json:"type"`
@@ -75,10 +68,10 @@ func firstTurnUsage(dec *json.Decoder) *codexUsage {
 			switch p.Type {
 			case "token_count":
 				if p.Info.Total.Tokens > 0 {
-					usage.Tokens = humanize.Comma(p.Info.Total.Tokens)
+					usage.Tokens = p.Info.Total.Tokens
 				}
 			case "task_complete":
-				usage.Duration = (time.Duration(p.DurationMS) * time.Millisecond).Round(time.Second)
+				usage.DurationMS = p.DurationMS
 				return &usage
 			}
 		}

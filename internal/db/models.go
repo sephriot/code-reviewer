@@ -44,20 +44,29 @@ type ReviewRequest struct {
 	DeletedAt      *time.Time `json:"deleted_at,omitempty"`
 }
 
+type ReviewUsage struct {
+	Tool       string   `json:"tool"`
+	Model      string   `json:"model,omitempty"`
+	DurationMS int64    `json:"duration_ms,omitempty"`
+	Tokens     int64    `json:"tokens,omitempty"`
+	CostUSD    *float64 `json:"cost_usd,omitempty"`
+}
+
 type Review struct {
-	ID              int64      `json:"id"`
-	PullRequestID   int64      `json:"pull_request_id"`
-	ReviewRequestID int64      `json:"review_request_id"`
-	Outcome         string     `json:"outcome"`
-	CommitSHA       string     `json:"commit_sha"`
-	Summary         string     `json:"summary"`
-	GeneralComment  string     `json:"general_comment"`
-	Published       bool       `json:"published"`
-	GitHubReviewID  *int64     `json:"github_review_id,omitempty"`
-	CodexThreadID   string     `json:"codex_thread_id,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
-	DeletedAt       *time.Time `json:"deleted_at,omitempty"`
+	Usage           ReviewUsage `json:"usage,omitzero"`
+	ID              int64       `json:"id"`
+	PullRequestID   int64       `json:"pull_request_id"`
+	ReviewRequestID int64       `json:"review_request_id"`
+	Outcome         string      `json:"outcome"`
+	CommitSHA       string      `json:"commit_sha"`
+	Summary         string      `json:"summary"`
+	GeneralComment  string      `json:"general_comment"`
+	Published       bool        `json:"published"`
+	GitHubReviewID  *int64      `json:"github_review_id,omitempty"`
+	CodexThreadID   string      `json:"codex_thread_id,omitempty"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+	DeletedAt       *time.Time  `json:"deleted_at,omitempty"`
 }
 
 type ReviewComment struct {

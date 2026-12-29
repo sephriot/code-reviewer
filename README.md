@@ -36,11 +36,13 @@ See `.env.example` for all options.
 | `--log` | `LOG_LEVEL` | `INFO` | Log level |
 | `--log-file` | `LOG_FILE` | `data/code-reviewer.log` | Application and review-tool log file; empty disables file logging |
 
-Key env vars: `GITHUB_TOKEN`, `GITHUB_USERNAME`, `REVIEW_TOOL` (CLAUDE/CODEX/AGENT), `REVIEW_AGENT_ARGV` (JSON Agent command override), `REVIEW_TIMEOUT` (seconds), `POLL_INTERVAL` (seconds), `PROMPT_FILE`, `REPOSITORIES`, `PR_AUTHORS`, `PR_AUTHORS_EXCLUSIONS`.
+Key env vars: `GITHUB_TOKEN`, `GITHUB_USERNAME`, `REVIEW_TOOL` (CLAUDE/CODEX/GROK/AGENT), `REVIEW_AGENT_ARGV` (JSON Agent command override), `REVIEW_TIMEOUT` (seconds), `POLL_INTERVAL` (seconds), `PROMPT_FILE`, `REPOSITORIES`, `PR_AUTHORS`, `PR_AUTHORS_EXCLUSIONS`.
 
 `PR_AUTHORS` is an optional comma-separated list of author usernames or regex patterns to allow. `PR_AUTHORS_EXCLUSIONS` is an optional comma-separated list of usernames or regex patterns to exclude; matching exclusions take precedence over the allow list. Leave it unset or empty to exclude no authors. For example, `PR_AUTHORS_EXCLUSIONS=dependabot\[bot\]` excludes Dependabot.
 
-Agent defaults to `agent --print --output-format json --trust`. To explicitly allow headless tool calls, configure `REVIEW_AGENT_ARGV` with the desired CLI permission flag, for example `--force` or `--yolo`. The default remains approval-protected.
+The PR page shows the tool and elapsed time for each new completed review, plus the model, token count and estimated USD cost when available. Cost estimates come from the tool and may differ from your bill.
+
+Set `REVIEW_TOOL=GROK` to run `grok -p - --output-format json`. Existing `REVIEW_TOOL=AGENT` configurations still run `agent --print --output-format json --trust` and appear as Grok on the PR page. To explicitly allow headless tool calls, configure `REVIEW_AGENT_ARGV` with the desired CLI permission flag, for example `--force` or `--yolo`. The default remains approval-protected.
 
 To use Codex, put the authenticated `codex` CLI on `PATH` and set `REVIEW_TOOL=CODEX`. Configure Codex with access to the pull request diffs, for example through a GitHub MCP server. Codex saves review sessions locally, and the review page shows the command to resume each session. Set `CODEX_MODEL` (YAML `codex_model`) to override the CLI's model and `SHOW_THINKING=true` to log reasoning summaries when Codex emits them.
 

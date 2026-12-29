@@ -29,10 +29,14 @@ func TestReadClaudeStreamJSON(t *testing.T) {
 	input := strings.Join([]string{
 		`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"checking"}}}`,
 		`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"{\"action\":\"approve_without_comment\"}"}}}`,
-		`{"type":"result","result":"{\"action\":\"approve_without_comment\"}"}`,
+		`{"type":"result","result":"{\"action\":\"approve_without_comment\"}","usage":{"input_tokens":100},"modelUsage":{"b":{"inputTokens":100,"cacheReadInputTokens":200},"a":{"outputTokens":15}}}`,
 	}, "\n")
 
-	got, err := (&Runner{}).readClaudeStreamJSON(strings.NewReader(input))
+	usage := db.ReviewUsage{Tool: "Claude"}
+	got, err := (&Runner{cfg: &config.Config{ShowThinking: true}}).readClaudeStreamJSON(strings.NewReader(input), &usage)
+	if usage.Tokens != 315 || usage.Model != "a, b" {
+		t.Fatalf("usage = %+v", usage)
+	}
 	if err != nil {
 		t.Fatalf("readClaudeStreamJSON() error = %v", err)
 	}
@@ -81,13 +85,16 @@ cat stream
 {"type":"item.completed","item":{"type":"reasoning","text":"Checking the changed caller."}}
 {"type":"item.completed","item":{"type":"agent_message","text":"{\"action\":\"request_changes\",\"summary\":\"Fix the caller.\",\"comments\":[{\"file\":\"main.go\",\"line\":42,\"message\":\"Check the return value.\"}]}"}}
 `
-	write("stream", stream+`{"type":"turn.completed","usage":{}}`, 0600)
+	write("stream", stream+`{"type":"turn.completed","usage":{"input_tokens":500,"cached_input_tokens":250,"output_tokens":30,"reasoning_output_tokens":10}}`, 0600)
 	result, err := runner.runReview(context.Background(), pr, "prompt", followUp)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Review.Outcome != db.ReviewOutcomeChangesRequested || result.Review.GeneralComment != "Fix the caller." {
 		t.Fatalf("unexpected review: %+v", result.Review)
+	}
+	if u := result.Review.Usage; u.Tool != "Codex" || u.Model != "test-model" || u.Tokens != 530 || u.DurationMS <= 0 || u.CostUSD != nil {
+		t.Fatalf("usage = %+v", u)
 	}
 	if got := result.Review.CodexThreadID; got != threadID {
 		t.Fatalf("Codex thread ID = %q, want %q", got, threadID)
@@ -135,12 +142,23 @@ func TestReadAgentStreamJSON(t *testing.T) {
 		`{"type":"result","result":"{\"action\":\"requires_human_review\"}"}`,
 	}, "\n")
 
-	got, err := readAgentStreamJSON(strings.NewReader(input))
+	got, err := readAgentStreamJSON(strings.NewReader(input), &db.ReviewUsage{})
 	if err != nil {
 		t.Fatalf("readAgentStreamJSON() error = %v", err)
 	}
 	if want := `{"action":"requires_human_review"}`; got != want {
 		t.Fatalf("readAgentStreamJSON() = %q, want %q", got, want)
+	}
+}
+
+func TestGrokStreamingUsage(t *testing.T) {
+	input := `{"type":"text","data":"review "}
+{"type":"text","data":"complete"}
+{"type":"end","stopReason":"EndTurn","modelUsage":{"grok-test":{}},"usage":{"total_tokens":350},"total_cost_usd":0.012}`
+	var usage db.ReviewUsage
+	got, err := readAgentStreamJSON(strings.NewReader(input), &usage)
+	if err != nil || got != "review complete" || usage.Model != "grok-test" || usage.Tokens != 350 || usage.CostUSD == nil || *usage.CostUSD != 0.012 {
+		t.Fatalf("output=%q usage=%+v err=%v", got, usage, err)
 	}
 }
 
@@ -178,6 +196,10 @@ func TestAgentArgs(t *testing.T) {
 		want []string
 	}{
 		{
+			name: "Grok streaming command",
+			cfg:  &config.Config{ReviewTool: "GROK", ShowThinking: true},
+			want: []string{"grok", "-p", "-", "--output-format", "streaming-json"},
+		}, {
 			name: "default headless command",
 			cfg:  &config.Config{},
 			want: []string{"agent", "--print", "--output-format", "json", "--trust"},
@@ -237,7 +259,7 @@ func TestReadAgentStreamJSONKeepsAssistantOutputAndHidesToolCalls(t *testing.T) 
 		`{"type":"result","result":"{\"action\":\"approve_without_comment\"}"}`,
 	}, "\n")
 
-	if _, err := readAgentStreamJSON(strings.NewReader(input)); err != nil {
+	if _, err := readAgentStreamJSON(strings.NewReader(input), &db.ReviewUsage{}); err != nil {
 		t.Fatalf("readAgentStreamJSON() error = %v", err)
 	}
 	if !strings.Contains(logs.String(), "review output") {
@@ -260,7 +282,7 @@ func TestReadAgentStreamJSONErrorsWithoutResult(t *testing.T) {
 		`{"type":"connection","subtype":"reconnected"}`,
 	}, "\n")
 
-	got, err := readAgentStreamJSON(strings.NewReader(input))
+	got, err := readAgentStreamJSON(strings.NewReader(input), &db.ReviewUsage{})
 	if err == nil {
 		t.Fatalf("readAgentStreamJSON() error = nil, got %q", got)
 	}
@@ -288,7 +310,7 @@ func TestReadAgentStreamJSONErrorsWithoutResultNoReconnect(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(oldWriter) })
 
 	input := `{"type":"assistant","message":{"content":[{"type":"text","text":"started"}]}}`
-	_, err := readAgentStreamJSON(strings.NewReader(input))
+	_, err := readAgentStreamJSON(strings.NewReader(input), &db.ReviewUsage{})
 	if err == nil {
 		t.Fatal("readAgentStreamJSON() error = nil, want error")
 	}

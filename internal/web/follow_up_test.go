@@ -35,7 +35,9 @@ func TestFollowUpRevisesReviewBeforeManualPublication(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("claude", "#!/bin/sh\ncat > \"$TEST_REVIEW_INPUT\" && cat \"$TEST_REVIEW_OUTPUT\"\n", 0700)
+	for _, tool := range []string{"claude", "agent", "codex"} {
+		write(tool, "#!/bin/sh\ncat > \"$TEST_REVIEW_INPUT\" && cat \"$TEST_REVIEW_OUTPUT\"\n", 0700)
+	}
 	write("prompt", "Review the PR", 0600)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TEST_REVIEW_INPUT", filepath.Join(dir, "input"))
@@ -84,11 +86,18 @@ func TestFollowUpRevisesReviewBeforeManualPublication(t *testing.T) {
 	if _, err := d.CreateManualReviewRequest(prID); err != nil {
 		t.Fatal(err)
 	}
-	original, _ := runReview(`{"action":"request_changes","summary":"Compatibility concern","comments":[{"file":"main.go","line":7,"message":"Check older readers"}]}`)
+	original, _ := runReview(`{"type":"result","result":"{\"action\":\"request_changes\",\"summary\":\"Compatibility concern\",\"comments\":[{\"file\":\"main.go\",\"line\":7,\"message\":\"Check older readers\"}]}","usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":1000,"cache_creation_input_tokens":15},"modelUsage":{"claude-test":{}},"duration_ms":73277,"total_cost_usd":0.123}`)
 	detail := fmt.Sprintf("/pr/%d", prID)
-	if page := request(http.MethodGet, detail, "", 200); !strings.Contains(page, "Run follow-up review") {
-		t.Fatal("completed review has no follow-up form")
+	checkPage := func(want ...string) {
+		t.Helper()
+		page := request(http.MethodGet, detail, "", 200)
+		for _, value := range want {
+			if !strings.Contains(page, value) {
+				t.Errorf("missing %q on PR page", value)
+			}
+		}
 	}
+	checkPage("Run follow-up review", "Claude review", "claude-test", "1m13s", "1,045 tokens", "Est. $0.12")
 	request(http.MethodPost, path(original, "follow-up"), `{"prompt":"The previous format is still supported."}`, 202)
 	request(http.MethodPost, path(original, "follow-up"), `{"prompt":"Duplicate"}`, 409)
 	request(http.MethodPost, path(original, "publish"), "", 409)
@@ -96,7 +105,9 @@ func TestFollowUpRevisesReviewBeforeManualPublication(t *testing.T) {
 		t.Fatal("follow-up queue status is missing")
 	}
 
-	revised, input := runReview(`{"action":"approve_without_comment"}`)
+	cfg.ReviewTool = "AGENT"
+	revised, input := runReview(`{"text":"{\"action\":\"approve_without_comment\"}","stopReason":"end_turn","modelUsage":{"grok-test":{}},"usage":{"total_tokens":50103,"input_tokens":7210},"total_cost_usd":0.018}`)
+	checkPage("Grok review", "grok-test", "50,103 tokens", "Est. $0.02", "claude-test")
 	for _, text := range []string{"reviewed-head", "Compatibility concern", "Check older readers", "The previous format is still supported."} {
 		if !strings.Contains(input, text) {
 			t.Errorf("follow-up input missing %q", text)
@@ -107,7 +118,12 @@ func TestFollowUpRevisesReviewBeforeManualPublication(t *testing.T) {
 	}
 	request(http.MethodPost, path(original, "publish"), "", 409)
 	request(http.MethodPost, path(revised, "follow-up"), `{"prompt":"Check the restart behavior too."}`, 202)
-	final, input := runReview(`{"action":"request_changes","summary":"Restart loses settings."}`)
+	cfg.ReviewTool = "CODEX"
+	cfg.CodexModel = "codex-test"
+	final, input := runReview(`{"type":"thread.started","thread_id":"test-session"}
+{"type":"item.completed","item":{"type":"agent_message","text":"{\"action\":\"request_changes\",\"summary\":\"Restart loses settings.\"}"}}
+{"type":"turn.completed","usage":{"input_tokens":1500,"output_tokens":24}}`)
+	checkPage("codex resume test-session", "codex-test", "1,524 tokens", "grok-test", "claude-test")
 	for _, text := range []string{"The previous format is still supported.", db.ReviewOutcomeApproveWithoutComments, "Check the restart behavior too."} {
 		if !strings.Contains(input, text) {
 			t.Errorf("second follow-up input missing %q", text)

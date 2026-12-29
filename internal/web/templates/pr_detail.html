@@ -36,17 +36,18 @@
         {{if $rv.Review.Published}}<span class="published-badge">Published</span>{{end}}
         <small>{{$rv.Review.CreatedAt | formatTime}}</small>
       </div>
-      {{if $rv.Review.CodexThreadID}}
+      {{if or $rv.Review.CodexThreadID $rv.Review.Usage.Tool}}
       <div class="review-summary-block">
         <div class="session-heading">
-          <strong>Codex session</strong>
-          {{with $rv.Usage}}
+          {{with $rv.Review.Usage}}
+          <strong>{{if $rv.Review.CodexThreadID}}Codex session{{else}}{{.Tool}} review{{end}}</strong>
           {{if .Model}}<span>{{.Model}}</span>{{end}}
-          {{if .Duration}}<span>{{.Duration}}</span>{{end}}
-          {{if .Tokens}}<span>{{.Tokens}} tokens</span>{{end}}
+          {{if .DurationMS}}<span>{{formatDuration .DurationMS}}</span>{{end}}
+          {{if .Tokens}}<span>{{formatTokens .Tokens}} tokens</span>{{end}}
+          {{with .CostUSD}}<span>Est. {{formatCost .}}</span>{{end}}
           {{end}}
         </div>
-        <code>codex resume {{$rv.Review.CodexThreadID}}</code>
+        {{if $rv.Review.CodexThreadID}}<code>codex resume {{$rv.Review.CodexThreadID}}</code>{{end}}
       </div>
       {{end}}
       {{if $rv.Prompt}}

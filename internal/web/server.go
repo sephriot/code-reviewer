@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dustin/go-humanize"
 	"github.com/sephriot/code-reviewer/internal/config"
 	"github.com/sephriot/code-reviewer/internal/db"
 	gh "github.com/sephriot/code-reviewer/internal/github"
@@ -155,7 +156,21 @@ func (s *Server) Serve(ctx context.Context) error {
 func (s *Server) render(w http.ResponseWriter, name string, data interface{}) {
 	t := template.New("")
 	t.Funcs(template.FuncMap{
-		"safe":               func(s string) template.HTML { return template.HTML(s) },
+		"safe":         func(s string) template.HTML { return template.HTML(s) },
+		"formatTokens": humanize.Comma,
+		"formatDuration": func(ms int64) time.Duration {
+			d := time.Duration(ms) * time.Millisecond
+			if d < time.Second {
+				return d
+			}
+			return d.Round(time.Second)
+		},
+		"formatCost": func(cost float64) string {
+			if cost > 0 && cost < 0.01 {
+				return "<$0.01"
+			}
+			return fmt.Sprintf("$%.2f", cost)
+		},
 		"formatTime":         func(t time.Time) string { return t.Format("2006-01-02 15:04") },
 		"formatOutcome":      formatOutcome,
 		"formatFilter":       formatFilter,
@@ -332,7 +347,6 @@ func (s *Server) githubPRDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) renderPRDetail(w http.ResponseWriter, req *http.Request, pr *db.PullRequest) {
 	type reviewWithComments struct {
-		Usage    *codexUsage
 		Review   db.Review
 		Comments []db.ReviewComment
 		Editable bool
@@ -377,7 +391,12 @@ func (s *Server) renderPRDetail(w http.ResponseWriter, req *http.Request, pr *db
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		reviewList = append(reviewList, reviewWithComments{Review: r, Usage: reviewUsage(r), Comments: comments, Editable: r.ID == draftID, Prompt: prompts[r.ReviewRequestID]})
+		if r.Usage.Tool == "" && r.CodexThreadID != "" {
+			if usage := review.CodexSessionUsage(r.CodexThreadID, r.CreatedAt); usage != nil {
+				r.Usage = *usage
+			}
+		}
+		reviewList = append(reviewList, reviewWithComments{Review: r, Comments: comments, Editable: r.ID == draftID, Prompt: prompts[r.ReviewRequestID]})
 	}
 
 	latestOutcome, err := s.currentReviewLabel(*pr)

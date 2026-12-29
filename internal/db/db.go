@@ -184,6 +184,11 @@ func migrate(db *sql.DB) error {
 	db.Exec("ALTER TABLE reviews ADD COLUMN github_review_id INTEGER")
 	db.Exec("ALTER TABLE review_requests ADD COLUMN commit_sha TEXT NOT NULL DEFAULT ''")
 	for _, statement := range []string{
+		"ALTER TABLE reviews ADD COLUMN tool TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE reviews ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE reviews ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE reviews ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE reviews ADD COLUMN cost_usd REAL",
 		"ALTER TABLE reviews ADD COLUMN codex_thread_id TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE review_requests ADD COLUMN parent_review_id INTEGER REFERENCES reviews(id)",
 		"ALTER TABLE review_requests ADD COLUMN follow_up_prompt TEXT NOT NULL DEFAULT ''",
@@ -846,14 +851,8 @@ func (d *DB) SaveReviewResult(
 		return 0, false, nil
 	}
 
-	res, err := tx.Exec(
-		`INSERT INTO reviews (pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, codex_thread_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		prID, requestID, review.Outcome, commitSHA, review.Summary, review.GeneralComment, review.CodexThreadID,
-	)
-	if err != nil {
-		return 0, false, err
-	}
-	reviewID, err := res.LastInsertId()
+	review.PullRequestID, review.ReviewRequestID, review.CommitSHA = prID, requestID, commitSHA
+	reviewID, err := insertReview(tx.Exec, review)
 	if err != nil {
 		return 0, false, err
 	}
@@ -865,7 +864,7 @@ func (d *DB) SaveReviewResult(
 			return 0, false, err
 		}
 	}
-	res, err = tx.Exec(
+	res, err := tx.Exec(
 		"UPDATE review_requests SET status = ?, updated_at = datetime('now') WHERE id = ? AND status = 'in_progress' AND deleted_at IS NULL",
 		terminalStatus, requestID,
 	)
@@ -886,15 +885,20 @@ func (d *DB) SaveReviewResult(
 }
 
 func (d *DB) CreateReview(r Review) (int64, error) {
-	res, err := d.Exec(`INSERT INTO reviews (pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, codex_thread_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		r.PullRequestID, r.ReviewRequestID, r.Outcome, r.CommitSHA, r.Summary, r.GeneralComment, r.CodexThreadID)
+	return insertReview(d.Exec, r)
+}
+
+func insertReview(exec func(string, ...any) (sql.Result, error), r Review) (int64, error) {
+	res, err := exec(`INSERT INTO reviews (pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, codex_thread_id, tool, model, duration_ms, tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.PullRequestID, r.ReviewRequestID, r.Outcome, r.CommitSHA, r.Summary, r.GeneralComment, r.CodexThreadID,
+		r.Usage.Tool, r.Usage.Model, r.Usage.DurationMS, r.Usage.Tokens, r.Usage.CostUSD)
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
 }
 
-const reviewColumns = "id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id, codex_thread_id"
+const reviewColumns = "id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id, codex_thread_id, tool, model, duration_ms, tokens, cost_usd"
 
 func (d *DB) scanReview(scanner func(dest ...interface{}) error) (Review, error) {
 	var r Review
@@ -902,7 +906,8 @@ func (d *DB) scanReview(scanner func(dest ...interface{}) error) (Review, error)
 	var updatedAt scanTime
 	var deletedAt nullScanTime
 	var githubReviewID sql.NullInt64
-	err := scanner(&r.ID, &r.PullRequestID, &r.ReviewRequestID, &r.Outcome, &r.CommitSHA, &r.Summary, &r.GeneralComment, &r.Published, &createdAt, &updatedAt, &deletedAt, &githubReviewID, &r.CodexThreadID)
+	err := scanner(&r.ID, &r.PullRequestID, &r.ReviewRequestID, &r.Outcome, &r.CommitSHA, &r.Summary, &r.GeneralComment, &r.Published, &createdAt, &updatedAt, &deletedAt, &githubReviewID, &r.CodexThreadID,
+		&r.Usage.Tool, &r.Usage.Model, &r.Usage.DurationMS, &r.Usage.Tokens, &r.Usage.CostUSD)
 	if err != nil {
 		return r, err
 	}
