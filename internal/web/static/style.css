@@ -409,6 +409,23 @@ h2 {
   margin-bottom: 0.35rem;
 }
 
+.session-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.85rem;
+  font-size: 0.8125rem;
+  margin-bottom: 0.35rem;
+}
+
+.session-heading strong {
+  margin: 0 auto 0 0;
+}
+
+.session-heading + code {
+  overflow-wrap: anywhere;
+}
+
 .analytics-summary {
   display: flex;
   gap: 1rem;

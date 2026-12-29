@@ -38,7 +38,14 @@
       </div>
       {{if $rv.Review.CodexThreadID}}
       <div class="review-summary-block">
-        <strong>Codex session</strong>
+        <div class="session-heading">
+          <strong>Codex session</strong>
+          {{with $rv.Usage}}
+          {{if .Model}}<span>{{.Model}}</span>{{end}}
+          {{if .Duration}}<span>{{.Duration}}</span>{{end}}
+          {{if .Tokens}}<span>{{.Tokens}} tokens</span>{{end}}
+          {{end}}
+        </div>
         <code>codex resume {{$rv.Review.CodexThreadID}}</code>
       </div>
       {{end}}

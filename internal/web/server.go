@@ -332,6 +332,7 @@ func (s *Server) githubPRDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) renderPRDetail(w http.ResponseWriter, req *http.Request, pr *db.PullRequest) {
 	type reviewWithComments struct {
+		Usage    *codexUsage
 		Review   db.Review
 		Comments []db.ReviewComment
 		Editable bool
@@ -376,7 +377,7 @@ func (s *Server) renderPRDetail(w http.ResponseWriter, req *http.Request, pr *db
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		reviewList = append(reviewList, reviewWithComments{Review: r, Comments: comments, Editable: r.ID == draftID, Prompt: prompts[r.ReviewRequestID]})
+		reviewList = append(reviewList, reviewWithComments{Review: r, Usage: reviewUsage(r), Comments: comments, Editable: r.ID == draftID, Prompt: prompts[r.ReviewRequestID]})
 	}
 
 	latestOutcome, err := s.currentReviewLabel(*pr)
