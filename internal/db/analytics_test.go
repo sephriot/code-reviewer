@@ -310,3 +310,14 @@ func TestReviewUsageByModel(t *testing.T) {
 		t.Fatalf("usage: %+v", a)
 	}
 }
+
+func TestReviewCountsUseUTCCutoff(t *testing.T) {
+	d := openTestDB(t)
+	prID := mustUpsert(t, d, PullRequest{Repo: "o/r", PRNumber: 1, CommitSHA: "abc", State: PRStateOpen})
+	since := time.Date(2026, 7, 1, 12, 0, 0, 0, time.FixedZone("UTC+2", 7200))
+	mustReviewAt(t, d, prID, ReviewOutcomeHumanReview, since.Add(-time.Second))
+	mustReviewAt(t, d, prID, ReviewOutcomeHumanReview, since)
+	if count, err := d.CountReviewsSince(since); err != nil || count != 1 {
+		t.Fatalf("got %d reviews, want 1, err = %v", count, err)
+	}
+}

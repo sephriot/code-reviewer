@@ -1104,30 +1104,30 @@ func (d *DB) UpdateReviewGeneralComment(id int64, comment string) error {
 
 func (d *DB) CountReviewsByOutcomeSince(outcome string, since time.Time) (int, error) {
 	var count int
-	err := d.QueryRow("SELECT COUNT(*) FROM reviews WHERE outcome = ? AND created_at >= ? AND deleted_at IS NULL", outcome, since.Format("2006-01-02 15:04:05")).Scan(&count)
+	err := d.QueryRow("SELECT COUNT(*) FROM reviews WHERE outcome = ? AND created_at >= ? AND deleted_at IS NULL", outcome, timingTimestamp(since)).Scan(&count)
 	return count, err
 }
 
 func (d *DB) CountReviewsByAuthorSince(author string, since time.Time) (int, error) {
 	var count int
-	err := d.QueryRow("SELECT COUNT(*) FROM reviews r JOIN pull_requests p ON r.pull_request_id = p.id WHERE p.author = ? AND r.created_at >= ? AND r.deleted_at IS NULL", author, since.Format("2006-01-02 15:04:05")).Scan(&count)
+	err := d.QueryRow("SELECT COUNT(*) FROM reviews r JOIN pull_requests p ON r.pull_request_id = p.id WHERE p.author = ? AND r.created_at >= ? AND r.deleted_at IS NULL", author, timingTimestamp(since)).Scan(&count)
 	return count, err
 }
 
 func (d *DB) CountReviewsByRepoSince(repo string, since time.Time) (int, error) {
 	var count int
-	err := d.QueryRow("SELECT COUNT(*) FROM reviews r JOIN pull_requests p ON r.pull_request_id = p.id WHERE p.repo = ? AND r.created_at >= ? AND r.deleted_at IS NULL", repo, since.Format("2006-01-02 15:04:05")).Scan(&count)
+	err := d.QueryRow("SELECT COUNT(*) FROM reviews r JOIN pull_requests p ON r.pull_request_id = p.id WHERE p.repo = ? AND r.created_at >= ? AND r.deleted_at IS NULL", repo, timingTimestamp(since)).Scan(&count)
 	return count, err
 }
 
 func (d *DB) CountReviewsSince(since time.Time) (int, error) {
 	var count int
-	err := d.QueryRow("SELECT COUNT(*) FROM reviews WHERE created_at >= ? AND deleted_at IS NULL", since.Format("2006-01-02 15:04:05")).Scan(&count)
+	err := d.QueryRow("SELECT COUNT(*) FROM reviews WHERE created_at >= ? AND deleted_at IS NULL", timingTimestamp(since)).Scan(&count)
 	return count, err
 }
 
 func (d *DB) CountPublishedReviewsSince(since time.Time) (int, error) {
 	var count int
-	err := d.QueryRow("SELECT COUNT(*) FROM reviews WHERE published = 1 AND created_at >= ? AND deleted_at IS NULL", since.Format("2006-01-02 15:04:05")).Scan(&count)
+	err := d.QueryRow("SELECT COUNT(*) FROM reviews WHERE published = 1 AND created_at >= ? AND deleted_at IS NULL", timingTimestamp(since)).Scan(&count)
 	return count, err
 }
