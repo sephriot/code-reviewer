@@ -1084,7 +1084,7 @@ func (s *Server) apiSnippet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	line, err := strconv.Atoi(lineStr)
-	if err != nil {
+	if err != nil || line < 1 {
 		http.Error(w, "invalid line", 400)
 		return
 	}

@@ -579,3 +579,12 @@ func TestDashboardMarksOldApprovalOutdated(t *testing.T) {
 		t.Fatal("outdated approval must stay with PRs needing attention")
 	}
 }
+
+func TestSnippetRejectsInvalidLineBeforeGitHub(t *testing.T) {
+	s := New(&config.Config{}, nil, nil, nil)
+	rr := httptest.NewRecorder()
+	s.apiSnippet(rr, httptest.NewRequest(http.MethodGet, "/api/snippet?repo=o/r&sha=abc&file=x&line=0", nil))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rr.Code)
+	}
+}
