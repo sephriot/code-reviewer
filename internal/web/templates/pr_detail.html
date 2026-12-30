@@ -238,12 +238,23 @@ async function toggleSnippet(el, repo, sha, file, line) {
     el.dataset.active = '1';
     return;
   }
-  const res = await fetch('/api/snippet?repo=' + encodeURIComponent(repo) + '&sha=' + encodeURIComponent(sha) + '&file=' + encodeURIComponent(file) + '&line=' + line);
-  const data = await res.json();
-  renderSnippet(box, data.content, data.start_line || 1, data.target_line || line);
-  box.style.display = 'block';
-  box.dataset.loaded = '1';
-  el.dataset.active = '1';
+  el.disabled = true;
+  try {
+    const res = await fetch('/api/snippet?repo=' + encodeURIComponent(repo) + '&sha=' + encodeURIComponent(sha) + '&file=' + encodeURIComponent(file) + '&line=' + line);
+    if (!res.ok) {
+      showToast('Could not load snippet (' + res.status + ').', 'error');
+      return;
+    }
+    const data = await res.json();
+    renderSnippet(box, data.content, data.start_line || 1, data.target_line || line);
+    box.style.display = 'block';
+    box.dataset.loaded = '1';
+    el.dataset.active = '1';
+  } catch {
+    showToast('Could not load snippet. Try again.', 'error');
+  } finally {
+    el.disabled = false;
+  }
 }
 </script>
 {{end}}
