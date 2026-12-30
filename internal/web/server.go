@@ -972,6 +972,7 @@ func (s *Server) publishReviewComments(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	failed := 0
 	for _, c := range comments {
 		if c.Published {
 			continue
@@ -983,12 +984,18 @@ func (s *Server) publishReviewComments(w http.ResponseWriter, r *http.Request, r
 			CommitID: rv.CommitSHA,
 		})
 		if err != nil {
+			failed++
 			log.Printf("web: failed to post comment: %v", err)
 			continue
 		}
 		if err := s.d.PublishReviewComment(c.ID); err != nil {
-			log.Printf("web: failed to mark comment %d published: %v", c.ID, err)
+			http.Error(w, "GitHub accepted a comment but its status could not be saved. Check GitHub before retrying.", http.StatusInternalServerError)
+			return
 		}
+	}
+	if failed > 0 {
+		http.Error(w, fmt.Sprintf("Could not confirm publication of %d inline comments. Check GitHub before retrying.", failed), http.StatusBadGateway)
+		return
 	}
 	s.respondJSON(w, map[string]string{"status": "comments_published"})
 }

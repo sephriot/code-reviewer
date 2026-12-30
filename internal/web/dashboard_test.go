@@ -17,6 +17,7 @@ import (
 )
 
 type fakeWebGitHub struct {
+	commentErr  error
 	submittedID int64
 	head        string
 	submissions []gh.ReviewSubmission
@@ -32,7 +33,7 @@ func (f *fakeWebGitHub) SubmitReview(_ context.Context, _, _ string, _ int, subm
 }
 
 func (f *fakeWebGitHub) CreateReviewComment(context.Context, string, string, int, gh.ReviewComment) error {
-	return nil
+	return f.commentErr
 }
 
 func (f *fakeWebGitHub) GetFileContent(context.Context, string, string, string, string, int, int) (string, int, error) {
@@ -424,9 +425,19 @@ func TestPublishReviewStoresGitHubReviewID(t *testing.T) {
 	if err := d.UpdateReviewRequestStatus(requestID, db.ReviewRequestStatusDone); err != nil {
 		t.Fatal(err)
 	}
-	server := New(&config.Config{}, d, &fakeWebGitHub{submittedID: 555, head: "sha15"}, nil)
+	commentID, err := d.AddReviewComment(db.ReviewComment{ReviewID: reviewID, File: "a.go", Line: 1, Message: "fix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := New(&config.Config{}, d, &fakeWebGitHub{submittedID: 555, head: "sha15", commentErr: context.DeadlineExceeded}, nil)
 	handler := server.handler()
 	path := "/api/review/" + strconv.FormatInt(reviewID, 10) + "/publish"
+	failed := httptest.NewRecorder()
+	handler.ServeHTTP(failed, httptest.NewRequest(http.MethodPost, path+"-comments", nil))
+	comment, err := d.GetReviewComment(commentID)
+	if failed.Code != http.StatusBadGateway || err != nil || comment == nil || comment.Published {
+		t.Fatalf("comment failure: status %d, comment %+v, error %v", failed.Code, comment, err)
+	}
 	invalid := httptest.NewRecorder()
 	handler.ServeHTTP(invalid, httptest.NewRequest(http.MethodPost, path+"/extra", nil))
 	if invalid.Code != http.StatusNotFound {
