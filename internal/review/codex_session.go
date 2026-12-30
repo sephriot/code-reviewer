@@ -49,6 +49,7 @@ func firstTurnUsage(dec *json.Decoder) *db.ReviewUsage {
 			Payload struct {
 				Type       string `json:"type"`
 				Model      string `json:"model"`
+				Effort     string `json:"effort"`
 				DurationMS int64  `json:"duration_ms"`
 				Info       struct {
 					Total struct {
@@ -64,6 +65,7 @@ func firstTurnUsage(dec *json.Decoder) *db.ReviewUsage {
 		switch event.Type {
 		case "turn_context":
 			usage.Model = p.Model
+			usage.Effort = p.Effort
 		case "event_msg":
 			switch p.Type {
 			case "token_count":

@@ -86,7 +86,7 @@ func TestFollowUpRevisesReviewBeforeManualPublication(t *testing.T) {
 	if _, err := d.CreateManualReviewRequest(prID); err != nil {
 		t.Fatal(err)
 	}
-	original, _ := runReview(`{"type":"result","result":"{\"action\":\"request_changes\",\"summary\":\"Compatibility concern\",\"comments\":[{\"file\":\"main.go\",\"line\":7,\"message\":\"Check older readers\"}]}","usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":1000,"cache_creation_input_tokens":15},"modelUsage":{"claude-test":{}},"duration_ms":73277,"total_cost_usd":0.123}`)
+	original, _ := runReview(`{"type":"result","result":"{\"action\":\"request_changes\",\"summary\":\"Compatibility concern\",\"comments\":[{\"file\":\"main.go\",\"line\":7,\"message\":\"Check older readers\"}]}","usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":1000,"cache_creation_input_tokens":15},"effort":"high","modelUsage":{"claude-test":{}},"duration_ms":73277,"total_cost_usd":0.123}`)
 	detail := fmt.Sprintf("/pr/%d", prID)
 	checkPage := func(want ...string) {
 		t.Helper()
@@ -97,7 +97,7 @@ func TestFollowUpRevisesReviewBeforeManualPublication(t *testing.T) {
 			}
 		}
 	}
-	checkPage("Run follow-up review", "Claude review", "claude-test", "1m13s", "1,045 tokens", "Est. $0.12")
+	checkPage("Run follow-up review", "Claude review", "claude-test", "high effort", "1m13s", "1,045 tokens", "Est. $0.12")
 	request(http.MethodPost, path(original, "follow-up"), `{"prompt":"The previous format is still supported."}`, 202)
 	request(http.MethodPost, path(original, "follow-up"), `{"prompt":"Duplicate"}`, 409)
 	request(http.MethodPost, path(original, "publish"), "", 409)

@@ -34,6 +34,7 @@ type modelUsage struct {
 func readResultUsage(line []byte, usage *db.ReviewUsage) {
 	var result struct {
 		Model      string                `json:"model"`
+		Effort     string                `json:"effort"`
 		Models     map[string]modelUsage `json:"modelUsage"`
 		Tokens     tokenUsage            `json:"usage"`
 		CostUSD    *float64              `json:"total_cost_usd"`
@@ -41,6 +42,9 @@ func readResultUsage(line []byte, usage *db.ReviewUsage) {
 	}
 	if json.Unmarshal(line, &result) != nil {
 		return
+	}
+	if result.Effort != "" {
+		usage.Effort = result.Effort
 	}
 	if len(result.Models) > 0 {
 		usage.Model = strings.Join(slices.Sorted(maps.Keys(result.Models)), ", ")

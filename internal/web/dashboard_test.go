@@ -458,7 +458,7 @@ func TestPRDetailKeepsPublishedReviewReadOnly(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	session := `{"type":"turn_context","payload":{"model":"review-model"}}
+	session := `{"type":"turn_context","payload":{"model":"review-model","effort":"medium"}}
 {"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":401973}}}}
 {"type":"event_msg","payload":{"type":"task_complete","duration_ms":73277}}
 {"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":502111}}}}
@@ -489,7 +489,7 @@ func TestPRDetailKeepsPublishedReviewReadOnly(t *testing.T) {
 		t.Fatalf("status = %d; body = %s", recorder.Code, recorder.Body.String())
 	}
 	body := recorder.Body.String()
-	for _, want := range []string{"Review summary", "Review body", "Inline feedback", "review-model", "1m13s", "401,973 tokens", "<code>codex resume " + threadID + "</code>", `class="review-card outcome-changes_requested is-published"`, `class="published-badge">Published</span>`, `data-review-id="` + strconv.FormatInt(reviewID, 10) + `" disabled`, `data-comment-id="` + strconv.FormatInt(commentID, 10) + `" disabled`} {
+	for _, want := range []string{"Review summary", "Review body", "Inline feedback", "review-model", "medium effort", "1m13s", "401,973 tokens", "<code>codex resume " + threadID + "</code>", `class="review-card outcome-changes_requested is-published"`, `class="published-badge">Published</span>`, `data-review-id="` + strconv.FormatInt(reviewID, 10) + `" disabled`, `data-comment-id="` + strconv.FormatInt(commentID, 10) + `" disabled`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("published review page missing %q", want)
 		}

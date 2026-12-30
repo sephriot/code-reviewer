@@ -391,9 +391,13 @@ func (s *Server) renderPRDetail(w http.ResponseWriter, req *http.Request, pr *db
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		if r.Usage.Tool == "" && r.CodexThreadID != "" {
+		if r.Usage.Effort == "" && r.CodexThreadID != "" {
 			if usage := review.CodexSessionUsage(r.CodexThreadID, r.CreatedAt); usage != nil {
-				r.Usage = *usage
+				if r.Usage.Tool == "" {
+					r.Usage = *usage
+				} else {
+					r.Usage.Effort = usage.Effort
+				}
 			}
 		}
 		reviewList = append(reviewList, reviewWithComments{Review: r, Comments: comments, Editable: r.ID == draftID, Prompt: prompts[r.ReviewRequestID]})
@@ -999,6 +1003,12 @@ func (s *Server) apiAnalytics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result["review_timing"] = timing
+	models, err := s.d.ReviewUsageByModel(since)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	result["models"] = models
 
 	if groupBy == "outcome" || groupBy == "" {
 		outcomes := []string{

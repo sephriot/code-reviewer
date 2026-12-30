@@ -186,6 +186,7 @@ func migrate(db *sql.DB) error {
 	for _, statement := range []string{
 		"ALTER TABLE reviews ADD COLUMN tool TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE reviews ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE reviews ADD COLUMN effort TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE reviews ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE reviews ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE reviews ADD COLUMN cost_usd REAL",
@@ -889,16 +890,16 @@ func (d *DB) CreateReview(r Review) (int64, error) {
 }
 
 func insertReview(exec func(string, ...any) (sql.Result, error), r Review) (int64, error) {
-	res, err := exec(`INSERT INTO reviews (pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, codex_thread_id, tool, model, duration_ms, tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := exec(`INSERT INTO reviews (pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, codex_thread_id, tool, model, effort, duration_ms, tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.PullRequestID, r.ReviewRequestID, r.Outcome, r.CommitSHA, r.Summary, r.GeneralComment, r.CodexThreadID,
-		r.Usage.Tool, r.Usage.Model, r.Usage.DurationMS, r.Usage.Tokens, r.Usage.CostUSD)
+		r.Usage.Tool, r.Usage.Model, r.Usage.Effort, r.Usage.DurationMS, r.Usage.Tokens, r.Usage.CostUSD)
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
 }
 
-const reviewColumns = "id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id, codex_thread_id, tool, model, duration_ms, tokens, cost_usd"
+const reviewColumns = "id, pull_request_id, review_request_id, outcome, commit_sha, summary, general_comment, published, created_at, updated_at, deleted_at, github_review_id, codex_thread_id, tool, model, effort, duration_ms, tokens, cost_usd"
 
 func (d *DB) scanReview(scanner func(dest ...interface{}) error) (Review, error) {
 	var r Review
@@ -907,7 +908,7 @@ func (d *DB) scanReview(scanner func(dest ...interface{}) error) (Review, error)
 	var deletedAt nullScanTime
 	var githubReviewID sql.NullInt64
 	err := scanner(&r.ID, &r.PullRequestID, &r.ReviewRequestID, &r.Outcome, &r.CommitSHA, &r.Summary, &r.GeneralComment, &r.Published, &createdAt, &updatedAt, &deletedAt, &githubReviewID, &r.CodexThreadID,
-		&r.Usage.Tool, &r.Usage.Model, &r.Usage.DurationMS, &r.Usage.Tokens, &r.Usage.CostUSD)
+		&r.Usage.Tool, &r.Usage.Model, &r.Usage.Effort, &r.Usage.DurationMS, &r.Usage.Tokens, &r.Usage.CostUSD)
 	if err != nil {
 		return r, err
 	}

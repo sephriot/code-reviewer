@@ -287,3 +287,26 @@ func TestReviewsByAuthorStatsAvgCommentsAndLimit(t *testing.T) {
 		t.Fatalf("avg comments %#v", got[0])
 	}
 }
+
+func TestReviewUsageByModel(t *testing.T) {
+	d := openTestDB(t)
+	pr := mustUpsert(t, d, PullRequest{Repo: "o/r", PRNumber: 1, State: PRStateOpen, CommitSHA: "abc"})
+	now := time.Now()
+	for i, model := range []string{"a", "a", "b", "a"} {
+		id := mustReviewAt(t, d, pr, ReviewOutcomeHumanReview, now.Add(-time.Duration(i)*time.Hour))
+		if _, err := d.Exec("UPDATE reviews SET tool='Codex', model=?, duration_ms=?, tokens=? WHERE id=?", model, i*1000, i*100, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := d.ReviewUsageByModel(now.Add(-150 * time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("models: %+v", rows)
+	}
+	a := rows[0]
+	if a.Model != "a" || a.PRs != 1 || a.Runs != 2 || a.Tokens != 100 || a.AverageMS == nil || *a.AverageMS != 1000 || a.AverageTokens == nil || *a.AverageTokens != 100 {
+		t.Fatalf("usage: %+v", a)
+	}
+}

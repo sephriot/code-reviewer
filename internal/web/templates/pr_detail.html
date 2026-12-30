@@ -42,6 +42,7 @@
           {{with $rv.Review.Usage}}
           <strong>{{if $rv.Review.CodexThreadID}}Codex session{{else}}{{.Tool}} review{{end}}</strong>
           {{if .Model}}<span>{{.Model}}</span>{{end}}
+          {{with .Effort}}<span>{{.}} effort</span>{{end}}
           {{if .DurationMS}}<span>{{formatDuration .DurationMS}}</span>{{end}}
           {{if .Tokens}}<span>{{formatTokens .Tokens}} tokens</span>{{end}}
           {{with .CostUSD}}<span>Est. {{formatCost .}}</span>{{end}}

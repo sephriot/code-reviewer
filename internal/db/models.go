@@ -47,6 +47,7 @@ type ReviewRequest struct {
 type ReviewUsage struct {
 	Tool       string   `json:"tool"`
 	Model      string   `json:"model,omitempty"`
+	Effort     string   `json:"effort,omitempty"`
 	DurationMS int64    `json:"duration_ms,omitempty"`
 	Tokens     int64    `json:"tokens,omitempty"`
 	CostUSD    *float64 `json:"cost_usd,omitempty"`

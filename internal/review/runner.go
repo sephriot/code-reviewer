@@ -155,6 +155,9 @@ func (r *Runner) executeTool(ctx context.Context, prompt string) (toolRun, error
 		run, err = r.execCodex(ctx, prompt)
 		run.usage.Tool = "Codex"
 		if saved := CodexSessionUsage(run.codexThreadID, time.Now()); saved != nil {
+			if saved.Effort != "" {
+				run.usage.Effort = saved.Effort
+			}
 			if saved.Model != "" {
 				run.usage.Model = saved.Model
 			}
@@ -230,6 +233,7 @@ type streamEvent struct {
 	Text       string          `json:"text"`
 	Data       json.RawMessage `json:"data"`
 	Model      string          `json:"model"`
+	Effort     string          `json:"effort"`
 	StopReason string          `json:"stopReason"`
 	Type       string          `json:"type"`
 	Subtype    string          `json:"subtype,omitempty"`
@@ -271,6 +275,9 @@ func (r *Runner) readClaudeStreamJSON(stdout io.Reader, usage *db.ReviewUsage) (
 		}
 		switch ev.Type {
 		case "system":
+			if ev.Effort != "" {
+				usage.Effort = ev.Effort
+			}
 			if ev.Model != "" {
 				usage.Model = ev.Model
 			}
@@ -529,6 +536,9 @@ func readAgentStreamJSON(stdout io.Reader, usage *db.ReviewUsage) (string, error
 		log.Printf("runner: agent stream: %s", line)
 		switch ev.Type {
 		case "system":
+			if ev.Effort != "" {
+				usage.Effort = ev.Effort
+			}
 			if ev.Model != "" {
 				usage.Model = ev.Model
 			}

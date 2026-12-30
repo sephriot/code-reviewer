@@ -206,3 +206,36 @@ func sqliteYearWeek(t time.Time) string {
 	week := int(t.Sub(firstMonday).Hours()/24)/7 + 1
 	return fmt.Sprintf("%d-%02d", year, week)
 }
+
+type ModelStats struct {
+	Tool          string   `json:"tool"`
+	Model         string   `json:"model"`
+	PRs           int      `json:"prs"`
+	Runs          int      `json:"runs"`
+	AverageMS     *float64 `json:"average_ms"`
+	AverageTokens *float64 `json:"average_tokens"`
+	Tokens        int64    `json:"tokens"`
+}
+
+func (d *DB) ReviewUsageByModel(since time.Time) ([]ModelStats, error) {
+	rows, err := d.Query(`
+SELECT tool, model, COUNT(DISTINCT pull_request_id), COUNT(*),
+       AVG(NULLIF(duration_ms, 0)), AVG(NULLIF(tokens, 0)), SUM(tokens)
+FROM reviews
+WHERE created_at >= ? AND deleted_at IS NULL AND tool != ''
+GROUP BY tool, model
+ORDER BY COUNT(DISTINCT pull_request_id) DESC, COUNT(*) DESC, tool, model`, timingTimestamp(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	stats := []ModelStats{}
+	for rows.Next() {
+		var m ModelStats
+		if err := rows.Scan(&m.Tool, &m.Model, &m.PRs, &m.Runs, &m.AverageMS, &m.AverageTokens, &m.Tokens); err != nil {
+			return nil, err
+		}
+		stats = append(stats, m)
+	}
+	return stats, rows.Err()
+}

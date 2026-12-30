@@ -15,6 +15,12 @@
 
 <div id="analytics-summary" class="analytics-summary"></div>
 
+<section class="chart-container" aria-labelledby="model-title">
+  <h2 id="model-title">Review usage by model</h2>
+  <p>Each PR counts once per model. Runs include follow-ups. Averages use only runs that reported the metric.</p>
+  <div id="model-usage">Loading…</div>
+</section>
+
 <section class="review-timing" aria-labelledby="timing-title">
   <h2 id="timing-title">Time to first review</h2>
   <p>Elapsed time from PR creation to the first submitted review, including drafts and weekends.
@@ -129,6 +135,7 @@ async function loadAnalytics() {
     tableEl.innerHTML = html;
   }
 
+  renderModelUsage(data.models);
   renderTrendsChart(data.trends || [], data.total || 0);
   renderAuthorsTable(data.authors || []);
   renderTiming(data.review_timing);
@@ -137,6 +144,22 @@ async function loadAnalytics() {
     error.textContent = err.message;
     error.hidden = false;
   }
+}
+
+function renderModelUsage(models) {
+  if (!models.length) {
+    document.getElementById('model-usage').textContent = 'No saved tool usage for this period.';
+    return;
+  }
+  const rows = models.map(m => {
+    const seconds = Math.round(m.average_ms / 1000);
+    const duration = m.average_ms == null ? '—' : seconds < 1 ? '<1s' :
+      seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's';
+    return [m.tool, m.model || 'Unknown', m.prs, m.runs, duration,
+      m.average_tokens == null ? '—' : Math.round(m.average_tokens).toLocaleString(),
+      m.tokens ? m.tokens.toLocaleString() : '—'];
+  });
+  analyticsTable('model-usage', ['Tool', 'Model', 'Distinct PRs', 'Runs', 'Avg. time / run', 'Avg. tokens / run', 'Total tokens'], rows);
 }
 
 function hours(value) {
@@ -187,7 +210,7 @@ function renderTiming(timing) {
     }))}, options
   });
   const bucketRows = labels.map((label, i) => [label, timing.given.histogram[i].count, timing.received.histogram[i].count]);
-  timingTable('timing-buckets', ['Response time', 'Given PRs', 'Received PRs'], bucketRows);
+  analyticsTable('timing-buckets', ['Response time', 'Given PRs', 'Received PRs'], bucketRows);
 
   const given = timing.given.daily || [];
   const received = timing.received.daily || [];
@@ -200,13 +223,13 @@ function renderTiming(timing) {
       pointRadius:2, spanGaps:false
     })))}, options:{...options, scales:{...options.scales, y:{beginAtZero:true, title:{display:true, text:'Hours', color:'#8b949e'}, ticks:{color:'#8b949e'}}}}
   });
-  timingTable('timing-days', ['UTC date', 'Given PRs', 'Given median', 'Given average', 'Received PRs', 'Received median', 'Received average'], given.map((day, i) => {
+  analyticsTable('timing-days', ['UTC date', 'Given PRs', 'Given median', 'Given average', 'Received PRs', 'Received median', 'Received average'], given.map((day, i) => {
     const other = received[i];
     return [day.date, day.count, hours(day.median_hours), hours(day.average_hours), other.count, hours(other.median_hours), hours(other.average_hours)];
   }));
 }
 
-function timingTable(id, headings, rows) {
+function analyticsTable(id, headings, rows) {
   const table = document.createElement('table');
   table.className = 'analytics-table';
   const header = table.createTHead().insertRow();
