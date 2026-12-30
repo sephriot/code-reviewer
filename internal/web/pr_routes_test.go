@@ -71,6 +71,14 @@ func TestPRRoutes(t *testing.T) {
 			}
 		})
 	}
+	if _, err := d.Exec("ALTER TABLE review_comments RENAME TO unavailable_comments"); err != nil {
+		t.Fatal(err)
+	}
+	failed := httptest.NewRecorder()
+	handler.ServeHTTP(failed, httptest.NewRequest(http.MethodGet, "/api/pr/"+strconv.FormatInt(prID, 10), nil))
+	if failed.Code != http.StatusInternalServerError {
+		t.Fatalf("unavailable comments returned %d, want 500", failed.Code)
+	}
 	if err := d.SoftDeletePR(prID); err != nil {
 		t.Fatal(err)
 	}

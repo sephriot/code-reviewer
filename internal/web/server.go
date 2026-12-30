@@ -309,7 +309,11 @@ func (s *Server) prDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pr, err := s.d.GetPR(id)
-	if err != nil || pr == nil {
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if pr == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -564,14 +568,26 @@ func (s *Server) apiPR(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getPR(w http.ResponseWriter, prID int64) {
 	pr, err := s.d.GetPR(prID)
-	if err != nil || pr == nil {
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if pr == nil {
 		http.Error(w, "not found", 404)
 		return
 	}
-	reviews, _ := s.d.ListReviewsForPR(prID)
+	reviews, err := s.d.ListReviewsForPR(prID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	comments := []db.ReviewComment{}
 	if len(reviews) > 0 {
-		comments, _ = s.d.ListReviewComments(reviews[0].ID)
+		comments, err = s.d.ListReviewComments(reviews[0].ID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	s.respondJSON(w, map[string]interface{}{
 		"pr":       pr,
@@ -637,7 +653,11 @@ func (s *Server) apiReview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rv, err := s.d.GetReview(reviewID)
-	if err != nil || rv == nil {
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if rv == nil {
 		http.Error(w, "not found", 404)
 		return
 	}
