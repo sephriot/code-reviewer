@@ -417,8 +417,15 @@ func TestPublishReviewStoresGitHubReviewID(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := New(&config.Config{}, d, &fakeWebGitHub{submittedID: 555, head: "sha15"}, nil)
+	handler := server.handler()
+	path := "/api/review/" + strconv.FormatInt(reviewID, 10) + "/publish"
+	invalid := httptest.NewRecorder()
+	handler.ServeHTTP(invalid, httptest.NewRequest(http.MethodPost, path+"/extra", nil))
+	if invalid.Code != http.StatusNotFound {
+		t.Fatalf("unexpected publish path returned %d, want 404", invalid.Code)
+	}
 	recorder := httptest.NewRecorder()
-	server.handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/review/"+strconv.FormatInt(reviewID, 10)+"/publish", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d; body=%s", recorder.Code, recorder.Body.String())
 	}

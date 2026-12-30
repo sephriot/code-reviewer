@@ -544,23 +544,21 @@ func (s *Server) sseHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) apiPR(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/pr/"), "/")
-	if len(parts) < 1 {
-		http.NotFound(w, r)
-		return
-	}
-
-	prID, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil {
+	path := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/pr/"), "/")
+	rawID, action, _ := strings.Cut(path, "/")
+	prID, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || prID <= 0 {
 		http.NotFound(w, r)
 		return
 	}
 
 	switch {
-	case len(parts) >= 2 && parts[1] == "review" && r.Method == "POST":
+	case action == "review" && r.Method == "POST":
 		s.requestReview(w, r, prID)
-	default:
+	case action == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		s.getPR(w, prID)
+	default:
+		http.NotFound(w, r)
 	}
 }
 
@@ -630,14 +628,10 @@ func (s *Server) apiReviewRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) apiReview(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/review/"), "/")
-	if len(parts) < 1 {
-		http.NotFound(w, r)
-		return
-	}
-
-	reviewID, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil {
+	path := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/review/"), "/")
+	rawID, action, _ := strings.Cut(path, "/")
+	reviewID, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || reviewID <= 0 {
 		http.NotFound(w, r)
 		return
 	}
@@ -649,13 +643,13 @@ func (s *Server) apiReview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
-	case len(parts) == 2 && parts[1] == "follow-up":
+	case action == "follow-up":
 		s.requestFollowUp(w, r, rv)
-	case len(parts) >= 2 && parts[1] == "publish" && r.Method == "POST":
+	case action == "publish" && r.Method == "POST":
 		s.publishReview(w, r, rv)
-	case len(parts) >= 2 && parts[1] == "publish-comments" && r.Method == "POST":
+	case action == "publish-comments" && r.Method == "POST":
 		s.publishReviewComments(w, r, rv)
-	case len(parts) >= 2 && parts[1] == "general-comment" && r.Method == "PUT":
+	case action == "general-comment" && r.Method == "PUT":
 		var body struct {
 			Comment string `json:"comment"`
 		}
@@ -668,10 +662,12 @@ func (s *Server) apiReview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.respondJSON(w, map[string]string{"status": "updated"})
-	case r.Method == "DELETE":
+	case action == "" && r.Method == http.MethodDelete:
 		http.Error(w, "not implemented", 501)
-	default:
+	case action == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		s.respondJSON(w, rv)
+	default:
+		http.NotFound(w, r)
 	}
 }
 
@@ -734,24 +730,24 @@ func (s *Server) requestFollowUp(w http.ResponseWriter, r *http.Request, rv *db.
 }
 
 func (s *Server) apiInlineComment(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/inline-comment/"), "/")
-	if len(parts) < 1 || parts[0] == "" {
+	path := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/inline-comment/"), "/")
+	rawID, action, _ := strings.Cut(path, "/")
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || id <= 0 {
 		http.NotFound(w, r)
 		return
 	}
 
-	id, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-
-	if len(parts) >= 2 && parts[1] == "publish" {
+	if action == "publish" {
 		if r.Method != "POST" {
 			http.Error(w, "method not allowed", 405)
 			return
 		}
 		s.publishInlineComment(w, r, id)
+		return
+	}
+	if action != "" {
+		http.NotFound(w, r)
 		return
 	}
 
