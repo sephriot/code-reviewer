@@ -60,7 +60,8 @@
     <thead>
       <tr>
         <th>Author</th>
-        <th>PRs Reviewed</th>
+        <th>Distinct PRs</th>
+        <th>Reviews</th>
         <th>Approval Rate</th>
         <th>Human Review %</th>
         <th>Change Request %</th>
@@ -68,7 +69,7 @@
       </tr>
     </thead>
     <tbody id="authors-table-body">
-      <tr><td colspan="6" class="empty">Loading…</td></tr>
+      <tr><td colspan="7" class="empty">Loading…</td></tr>
     </tbody>
   </table>
 </div>
@@ -262,7 +263,7 @@ function rateBadgeClass(rate, kind) {
 function renderAuthorsTable(authors) {
   const tbody = document.getElementById('authors-table-body');
   if (!authors.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="empty">No data available</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="empty">No data available</td></tr>';
     return;
   }
   tbody.innerHTML = authors.map(a => {
@@ -271,6 +272,7 @@ function renderAuthorsTable(authors) {
     const changeClass = rateBadgeClass(a.change_request_rate || 0, 'human');
     return '<tr>' +
       '<td><strong></strong></td>' +
+      '<td>' + a.prs + '</td>' +
       '<td>' + a.total_reviews + '</td>' +
       '<td><span class="rate-badge ' + approvalClass + '">' + (a.approval_rate || 0) + '%</span></td>' +
       '<td><span class="rate-badge ' + humanClass + '">' + (a.human_review_rate || 0) + '%</span></td>' +

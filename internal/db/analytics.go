@@ -53,7 +53,7 @@ func (d *DB) ReviewsByAuthorStats(since time.Time, limit int) ([]AuthorStats, er
 	}
 	q := `
 SELECT
-	p.author,
+	p.author, COUNT(DISTINCT p.id),
 	COUNT(*) AS total_reviews,
 	SUM(CASE WHEN r.outcome = ? THEN 1 ELSE 0 END) AS approve_with,
 	SUM(CASE WHEN r.outcome = ? THEN 1 ELSE 0 END) AS approve_without,
@@ -87,18 +87,19 @@ LIMIT ?`
 	var out []AuthorStats
 	for rows.Next() {
 		var (
-			author                             string
-			total, approveWith, approveWithout int
-			changesRequested, humanReview      int
-			avgComments                        float64
+			author                                  string
+			prs, total, approveWith, approveWithout int
+			changesRequested, humanReview           int
+			avgComments                             float64
 		)
 		if err := rows.Scan(
-			&author, &total, &approveWith, &approveWithout,
+			&author, &prs, &total, &approveWith, &approveWithout,
 			&changesRequested, &humanReview, &avgComments,
 		); err != nil {
 			return nil, err
 		}
 		s := AuthorStats{
+			PRs:               prs,
 			Author:            author,
 			TotalReviews:      total,
 			AvgInlineComments: round1(avgComments),

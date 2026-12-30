@@ -210,7 +210,7 @@ func TestReviewsByAuthorStatsRankingAndRates(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("len=%d %#v", len(got), got)
 	}
-	if got[0].Author != "alice" || got[0].TotalReviews != 3 {
+	if got[0].Author != "alice" || got[0].PRs != 1 || got[0].TotalReviews != 3 {
 		t.Fatalf("rank0 %#v", got[0])
 	}
 	if got[0].ApprovalRate != 66.7 || got[0].HumanReviewRate != 33.3 || got[0].ChangeRequestRate != 0 {

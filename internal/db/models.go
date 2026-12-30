@@ -144,6 +144,7 @@ type TrendBucket struct {
 
 // AuthorStats is per-author review analytics for the selected period.
 type AuthorStats struct {
+	PRs               int     `json:"prs"`
 	Author            string  `json:"author"`
 	TotalReviews      int     `json:"total_reviews"`
 	ApprovalRate      float64 `json:"approval_rate"`
