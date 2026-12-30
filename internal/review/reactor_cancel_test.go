@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -242,7 +243,8 @@ func TestCancelRequestMissing(t *testing.T) {
 	}
 }
 
-func TestCanceledQueueLeavesPendingWork(t *testing.T) {
+func pendingQueue(t *testing.T) (*db.DB, int64) {
+	t.Helper()
 	d := openReactorDB(t)
 	prID, err := d.UpsertPR(db.PullRequest{
 		Repo: "o/r", PRNumber: 1, CommitSHA: "abc", State: db.PRStateOpen, IsAssigned: true,
@@ -254,6 +256,11 @@ func TestCanceledQueueLeavesPendingWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return d, id
+}
+
+func TestCanceledQueueLeavesPendingWork(t *testing.T) {
+	d, id := pendingQueue(t)
 	r := NewReactor(&config.Config{}, d, nil, nil, nil)
 	r.runReview = func(ctx context.Context, _ db.PullRequest, _ string) (*ReviewResult, error) {
 		t.Error("started review after shutdown")
@@ -267,5 +274,19 @@ func TestCanceledQueueLeavesPendingWork(t *testing.T) {
 	next, err := d.GetNextPendingReviewRequest()
 	if err != nil || next == nil || next.ID != id {
 		t.Fatalf("pending request = %+v, err = %v", next, err)
+	}
+}
+
+func TestQueueReturnsClaimError(t *testing.T) {
+	d, _ := pendingQueue(t)
+	if _, err := d.Exec(`CREATE TRIGGER reject_claim BEFORE UPDATE ON review_requests
+		WHEN NEW.status = 'in_progress' BEGIN SELECT RAISE(ABORT, 'claim rejected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	r := NewReactor(&config.Config{}, d, nil, nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := r.ProcessQueue(ctx); err == nil || !strings.Contains(err.Error(), "claim rejected") {
+		t.Fatalf("expected claim error, got %v", err)
 	}
 }

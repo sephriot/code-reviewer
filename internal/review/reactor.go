@@ -171,8 +171,7 @@ func (r *Reactor) ProcessQueue(ctx context.Context) error {
 
 		claimed, err := r.db.ClaimReviewRequest(rr.ID)
 		if err != nil {
-			log.Printf("reactor: failed to claim request %d: %v", rr.ID, err)
-			continue
+			return fmt.Errorf("claim review request %d: %w", rr.ID, err)
 		}
 		if !claimed {
 			continue
