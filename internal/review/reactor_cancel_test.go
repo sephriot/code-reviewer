@@ -241,3 +241,31 @@ func TestCancelRequestMissing(t *testing.T) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 }
+
+func TestCanceledQueueLeavesPendingWork(t *testing.T) {
+	d := openReactorDB(t)
+	prID, err := d.UpsertPR(db.PullRequest{
+		Repo: "o/r", PRNumber: 1, CommitSHA: "abc", State: db.PRStateOpen, IsAssigned: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := d.CreateReviewRequest(prID, "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewReactor(&config.Config{}, d, nil, nil, nil)
+	r.runReview = func(ctx context.Context, _ db.PullRequest, _ string) (*ReviewResult, error) {
+		t.Error("started review after shutdown")
+		return nil, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.ProcessQueue(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("ProcessQueue returned %v, want cancellation", err)
+	}
+	next, err := d.GetNextPendingReviewRequest()
+	if err != nil || next == nil || next.ID != id {
+		t.Fatalf("pending request = %+v, err = %v", next, err)
+	}
+}

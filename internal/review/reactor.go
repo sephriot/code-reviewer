@@ -158,6 +158,9 @@ func (r *Reactor) ProcessQueue(ctx context.Context) error {
 	}
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		rr, err := r.db.GetNextPendingReviewRequest()
 		if err != nil {
 			return err
