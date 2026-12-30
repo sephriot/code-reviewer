@@ -154,17 +154,22 @@ function handleEvent(event) {
     }
   }
   const msg = event.Message || event.Type;
+  showToast(msg, event.Type);
   const title = 'Code Reviewer';
 
   if (window.Notification?.permission === 'granted') {
-    const n = new Notification(title, { body: msg });
+    let n;
+    try {
+      n = new Notification(title, { body: msg });
+    } catch (err) {
+      console.warn('Desktop notification unavailable', err);
+      return;
+    }
     const prURL = event.PR ? '/' + event.PR.repo.split('/').map(encodeURIComponent).join('/') + '/pull/' + event.PR.pr_number + '/' : null;
     if (prURL) {
       n.onclick = function() { window.open(prURL, '_blank'); this.close(); };
     }
   }
-
-  showToast(msg, event.Type);
 }
 
 async function removeQueueItem(id, btn) {
