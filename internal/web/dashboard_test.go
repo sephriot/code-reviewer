@@ -448,6 +448,10 @@ func TestPublishReviewStoresGitHubReviewID(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d; body=%s", recorder.Code, recorder.Body.String())
 	}
+	comment, err = d.GetReviewComment(commentID)
+	if err != nil || comment == nil || !comment.Published {
+		t.Fatalf("comment after full review: %+v, %v", comment, err)
+	}
 	review, err := d.GetReview(reviewID)
 	if err != nil {
 		t.Fatal(err)

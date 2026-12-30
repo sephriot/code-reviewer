@@ -973,13 +973,25 @@ func (d *DB) ListReviewsForPR(prID int64) ([]Review, error) {
 	return reviews, rows.Err()
 }
 
-func (d *DB) PublishReview(id int64, githubReviewID ...int64) error {
-	if len(githubReviewID) == 0 {
-		_, err := d.Exec("UPDATE reviews SET published = 1, updated_at = datetime('now') WHERE id = ?", id)
+func (d *DB) PublishReview(id, githubReviewID int64) error {
+	tx, err := d.Begin()
+	if err != nil {
 		return err
 	}
-	_, err := d.Exec("UPDATE reviews SET published = 1, github_review_id = ?, updated_at = datetime('now') WHERE id = ?", githubReviewID[0], id)
-	return err
+	defer tx.Rollback()
+	result, err := tx.Exec("UPDATE reviews SET published = 1, github_review_id = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL", githubReviewID, id)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.Exec("UPDATE review_comments SET published = 1, updated_at = datetime('now') WHERE review_id = ? AND published = 0 AND deleted_at IS NULL", id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *DB) GetReviewByGitHubID(githubReviewID int64) (*Review, error) {

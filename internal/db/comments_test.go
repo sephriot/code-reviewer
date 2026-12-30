@@ -57,3 +57,22 @@ func TestGetReviewCommentMissing(t *testing.T) {
 		t.Fatalf("expected nil, got %+v", got)
 	}
 }
+
+func TestPublishReviewRollsBackOnCommentFailure(t *testing.T) {
+	d := openTestDB(t)
+	prID := mustUpsert(t, d, PullRequest{Repo: "o/r", PRNumber: 1, CommitSHA: "abc", State: PRStateOpen})
+	id := mustReviewAt(t, d, prID, ReviewOutcomeChangesRequested, time.Now())
+	if _, err := d.AddReviewComment(ReviewComment{ReviewID: id, File: "x", Line: 1, Message: "fix"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`CREATE TRIGGER reject_update BEFORE UPDATE ON review_comments BEGIN SELECT RAISE(ABORT, 'failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PublishReview(id, 55); err == nil {
+		t.Fatal("expected comment update failure")
+	}
+	r, err := d.GetReview(id)
+	if err != nil || r == nil || r.Published || r.GitHubReviewID != nil {
+		t.Fatalf("review after rollback: %+v, %v", r, err)
+	}
+}

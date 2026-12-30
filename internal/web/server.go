@@ -898,13 +898,11 @@ func (s *Server) publishReview(w http.ResponseWriter, r *http.Request, rv *db.Re
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	var unpublished []db.ReviewComment
 	var ghComments []gh.ReviewComment
 	for _, c := range comments {
 		if c.Published {
 			continue
 		}
-		unpublished = append(unpublished, c)
 		ghComments = append(ghComments, gh.ReviewComment{
 			File:    c.File,
 			Line:    c.Line,
@@ -923,13 +921,9 @@ func (s *Server) publishReview(w http.ResponseWriter, r *http.Request, rv *db.Re
 		return
 	}
 
-	for _, c := range unpublished {
-		if err := s.d.PublishReviewComment(c.ID); err != nil {
-			log.Printf("web: failed to mark comment %d published: %v", c.ID, err)
-		}
-	}
 	if err := s.d.PublishReview(rv.ID, githubReviewID); err != nil {
-		http.Error(w, err.Error(), 500)
+		log.Printf("web: saving GitHub review %d: %v", githubReviewID, err)
+		http.Error(w, fmt.Sprintf("GitHub accepted review %d, but local status could not be saved. Check GitHub before retrying.", githubReviewID), http.StatusInternalServerError)
 		return
 	}
 	s.respondJSON(w, map[string]string{"status": "published"})
