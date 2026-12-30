@@ -13,9 +13,6 @@ function connectSSE() {
       console.error('SSE parse error', err);
     }
   };
-  evtSource.onerror = function() {
-    evtSource.close();
-  };
 }
 
 function disconnectSSE() {
