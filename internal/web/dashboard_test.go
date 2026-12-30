@@ -313,6 +313,9 @@ func TestDashboardUsesExactGitHubReviewIDForProvenance(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	server.dashboard(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 	body := recorder.Body.String()
+	if !strings.Contains(body, `class="badge published"`) {
+		t.Fatal("missing publication badge for current commit")
+	}
 	if !strings.Contains(body, db.ReviewOutcomeApproveWithComments) {
 		t.Fatalf("dashboard missing correlated app outcome; body:\n%s", body)
 	}
@@ -338,10 +341,11 @@ func TestPRDetailShowsRequestReviewAfterLocalDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.CreateReview(db.Review{
+	draftID, err := d.CreateReview(db.Review{
 		PullRequestID: prID, ReviewRequestID: requestID,
 		Outcome: db.ReviewOutcomeChangesRequested, CommitSHA: "sha16",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := d.UpdateReviewRequestStatus(requestID, db.ReviewRequestStatusDone); err != nil {
@@ -355,6 +359,24 @@ func TestPRDetailShowsRequestReviewAfterLocalDraft(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d; body=%s", recorder.Code, body)
 	}
+	if _, err := d.AddReviewComment(db.ReviewComment{ReviewID: draftID, File: "f", Line: 1, Message: "fix"}); err != nil {
+		t.Fatal(err)
+	}
+	checkView := func(view, want string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		server.dashboard(w, httptest.NewRequest(http.MethodGet, "/?q=alice&view="+view, nil))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("%s: %d %s", view, w.Code, w.Body.String())
+		}
+	}
+	checkView("drafts", "1 unpublished inline comment")
+	checkView("published", "No matching pull requests")
+	if _, err := d.CreateManualReviewRequest(prID); err != nil {
+		t.Fatal(err)
+	}
+	checkView("drafts", "No matching pull requests")
+	checkView("queue", "drafted")
 	if strings.Contains(body, "Publish comments only") {
 		t.Fatal("no inline comments to publish")
 	}

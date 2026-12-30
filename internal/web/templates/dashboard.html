@@ -2,12 +2,18 @@
 <div class="dashboard-header">
   <h1>Pull Requests</h1>
   <form role="search" class="pr-search" method="get" action="/">
+    {{if .View}}<input type="hidden" name="view" value="{{.View}}">{{end}}
     <input type="search" name="q" value="{{.Query}}" aria-label="Search by repository, PR number, author, title or outcome" placeholder="Repo, #PR, @author, title or outcome">
     <button class="btn btn-sm" type="submit">Search</button>
     {{if .Query}}<a href="/">Clear</a>{{end}}
   </form>
 </div>
 
+<nav class="review-filters" aria-label="Review status">
+  {{range .Views}}
+  <a class="btn btn-sm{{if ne $.View .Key}} btn-secondary{{end}}" href="/?view={{.Key}}&amp;q={{$.Query}}" {{if eq $.View .Key}}aria-current="page"{{end}}>{{.Label}} · {{index $.Counts .Key}}</a>
+  {{end}}
+</nav>
 <section class="pr-list">
   {{if .Query}}<p class="subtitle">{{len .PRs}} of {{.TotalPRs}} open pull requests</p>{{end}}
   {{range .PRs}}
@@ -28,10 +34,19 @@
       {{if and .Additions .Deletions}}<span class="pr-changes">{{.LinesChanged}} lines changed (<span class="added">+{{.Additions}}</span>, <span class="deleted">-{{.Deletions}}</span>)</span>{{end}}
       {{$outcome := index $.OutcomeMap .ID}}{{if $outcome}}<span class="outcome-badge {{$outcome}}">{{formatOutcome $outcome}}</span>{{end}}
       {{if index $.PublishedMap .ID}}<span class="badge published">published</span>{{end}}
+      {{with index $.Active .ID}}<span class="status-badge {{.}}">{{formatStatus .}}</span>{{end}}
     </div>
+    {{$pr := .}}
+    {{with index $.Drafts .ID}}{{if .ID}}
+    <div class="pr-meta">
+      <a href="/{{$pr.Repo}}/pull/{{$pr.PRNumber}}/#review-{{.ID}}">Open draft</a>
+      <span class="outcome-badge {{.Outcome}}">{{formatOutcome .Outcome}}</span>
+      <span>{{.Comments}} unpublished inline {{if eq .Comments 1}}comment{{else}}comments{{end}}</span>
+    </div>
+    {{end}}{{end}}
   </div>
   {{else}}
-  <p class="empty">{{if .Query}}No matching pull requests.{{else}}No open pull requests.{{end}}</p>
+  <p class="empty">{{if or .Query .View}}No matching pull requests.{{else}}No open pull requests.{{end}}</p>
   {{end}}
 </section>
 

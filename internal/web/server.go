@@ -249,7 +249,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, published := range publishedReviews {
 		pr, ok := prMap[published.PullRequestID]
-		if !ok || published.CommitSHA != pr.CommitSHA {
+		if !ok || published.CommitSHA == "" || published.CommitSHA != pr.CommitSHA {
 			continue
 		}
 		publishedMap[published.PullRequestID] = true
@@ -270,12 +270,23 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 			outcomeMap[pr.ID] = label
 		}
 	}
+	drafts, err := s.d.DashboardDrafts()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	active := map[int64]string{}
+	for _, rr := range requests {
+		if pr, ok := prMap[rr.PullRequestID]; ok && rr.CommitSHA == pr.CommitSHA {
+			active[pr.ID] = rr.Status
+		}
+	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	total := len(prs)
 	if query != "" {
 		terms := strings.Fields(strings.ToLower(query))
 		prs = slices.DeleteFunc(prs, func(pr db.PullRequest) bool {
-			text := strings.ToLower(fmt.Sprintf("%s#%d @%s %s %s", pr.Repo, pr.PRNumber, pr.Author, pr.Title, formatOutcome(outcomeMap[pr.ID])))
+			text := strings.ToLower(fmt.Sprintf("%s#%d @%s %s %s", pr.Repo, pr.PRNumber, pr.Author, pr.Title, formatOutcome(outcomeMap[pr.ID])+" "+formatOutcome(drafts[pr.ID].Outcome)))
 			for _, term := range terms {
 				if !strings.Contains(text, term) {
 					return true
@@ -284,6 +295,23 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 			return false
 		})
 	}
+	view := r.URL.Query().Get("view")
+	counts := map[string]int{"": len(prs)}
+	prs = slices.DeleteFunc(prs, func(pr db.PullRequest) bool {
+		matches := view == ""
+		for key, match := range map[string]bool{
+			"drafts":    drafts[pr.ID].ID != 0,
+			"queue":     active[pr.ID] != "",
+			"outdated":  pr.IsOutdated,
+			"published": publishedMap[pr.ID],
+		} {
+			if match {
+				counts[key]++
+				matches = matches || view == key
+			}
+		}
+		return !matches
+	})
 	sort.SliceStable(prs, func(i, j int) bool {
 		return dashboardOutcomeRank(outcomeMap[prs[i].ID]) < dashboardOutcomeRank(outcomeMap[prs[j].ID])
 	})
@@ -302,8 +330,10 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, "dashboard.html", map[string]interface{}{
-		"Query":        query,
-		"TotalPRs":     total,
+		"Query":    query,
+		"TotalPRs": total,
+		"Drafts":   drafts, "Active": active, "View": view, "Counts": counts,
+		"Views":        []struct{ Key, Label string }{{"", "All"}, {"drafts", "Drafts ready"}, {"queue", "Queued or running"}, {"outdated", "Outdated"}, {"published", "Published"}},
 		"PRs":          prs,
 		"Requests":     requests,
 		"PRMap":        prMap,

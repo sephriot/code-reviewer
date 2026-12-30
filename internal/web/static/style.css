@@ -42,7 +42,7 @@ body {
 
 a { color: var(--primary); }
 
-nav {
+body > nav {
   position: sticky;
   top: 0;
   z-index: 100;
@@ -547,6 +547,15 @@ h2 {
 .review-timing .summary-card { min-width: min(100%, 18rem); }
 #trends-values, #model-usage, .review-timing .chart-container, #timing-days { overflow-x: auto; }
 .review-timing details { margin-top: 0.75rem; }
+
+.review-filters {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.review-card:target { border-color: var(--primary); scroll-margin-top: 4rem; }
 
 .pr-search {
   display: flex;

@@ -187,8 +187,7 @@ async function removeQueueItem(id, btn) {
       if (btn) btn.disabled = false;
       return;
     }
-    const li = btn && btn.closest ? btn.closest('li') : null;
-    if (li) li.remove();
+    location.reload();
   } catch (err) {
     alert('Failed to remove queue item: ' + err);
     if (btn) btn.disabled = false;

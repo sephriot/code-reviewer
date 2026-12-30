@@ -52,3 +52,29 @@ func (d *DB) CreateFollowUpRequest(prID, parentReviewID int64, prompt string) (i
 	}
 	return res.LastInsertId()
 }
+
+type DashboardDraft struct {
+	ID       int64
+	Outcome  string
+	Comments int
+}
+
+func (d *DB) DashboardDrafts() (map[int64]DashboardDraft, error) {
+	rows, err := d.Query(`SELECT pr.id, r.id, r.outcome,
+		(SELECT COUNT(*) FROM review_comments c WHERE c.review_id = r.id AND c.published = 0 AND c.deleted_at IS NULL)
+		` + currentDraftReview + ` AND pr.is_assigned = 1 AND pr.filtered_reason IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	drafts := map[int64]DashboardDraft{}
+	for rows.Next() {
+		var id int64
+		var draft DashboardDraft
+		if err := rows.Scan(&id, &draft.ID, &draft.Outcome, &draft.Comments); err != nil {
+			return nil, err
+		}
+		drafts[id] = draft
+	}
+	return drafts, rows.Err()
+}

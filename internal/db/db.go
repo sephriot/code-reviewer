@@ -1006,7 +1006,7 @@ func (d *DB) GetReviewByGitHubID(githubReviewID int64) (*Review, error) {
 }
 
 func (d *DB) ListPublishedReviews() ([]PublishedReviewView, error) {
-	rows, err := d.Query("SELECT r.id, r.pull_request_id, r.review_request_id, r.outcome, r.summary, r.general_comment, r.published, r.created_at, r.updated_at, r.deleted_at, p.repo, p.pr_number, p.title, p.author FROM reviews r JOIN pull_requests p ON r.pull_request_id = p.id WHERE r.published = 1 AND r.deleted_at IS NULL ORDER BY r.created_at DESC")
+	rows, err := d.Query("SELECT r.id, r.pull_request_id, r.review_request_id, r.commit_sha, r.outcome, r.summary, r.general_comment, r.published, r.created_at, r.updated_at, r.deleted_at, p.repo, p.pr_number, p.title, p.author FROM reviews r JOIN pull_requests p ON r.pull_request_id = p.id WHERE r.published = 1 AND r.deleted_at IS NULL ORDER BY r.created_at DESC, r.id DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -1017,7 +1017,7 @@ func (d *DB) ListPublishedReviews() ([]PublishedReviewView, error) {
 		var createdAt scanTime
 		var updatedAt scanTime
 		var deletedAt nullScanTime
-		err := rows.Scan(&v.ID, &v.PullRequestID, &v.ReviewRequestID, &v.Outcome, &v.Summary, &v.GeneralComment, &v.Published, &createdAt, &updatedAt, &deletedAt, &v.Repo, &v.PRNumber, &v.PRTitle, &v.PRAuthor)
+		err := rows.Scan(&v.ID, &v.PullRequestID, &v.ReviewRequestID, &v.CommitSHA, &v.Outcome, &v.Summary, &v.GeneralComment, &v.Published, &createdAt, &updatedAt, &deletedAt, &v.Repo, &v.PRNumber, &v.PRTitle, &v.PRAuthor)
 		if err != nil {
 			return nil, err
 		}

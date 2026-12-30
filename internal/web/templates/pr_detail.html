@@ -30,7 +30,7 @@
     </div>
     {{end}}
     {{range $i, $rv := .Reviews}}
-    <div class="review-card outcome-{{$rv.Review.Outcome}}{{if $rv.Review.Published}} is-published{{else if not $rv.Editable}} is-older{{end}}">
+    <div id="review-{{$rv.Review.ID}}" class="review-card outcome-{{$rv.Review.Outcome}}{{if $rv.Review.Published}} is-published{{else if not $rv.Editable}} is-older{{end}}">
       <div class="review-header">
         <span class="outcome-badge {{$rv.Review.Outcome}}">{{formatOutcome $rv.Review.Outcome}}</span>
         {{if $rv.Review.Published}}<span class="published-badge">Published</span>{{end}}
