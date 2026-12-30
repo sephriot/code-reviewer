@@ -548,6 +548,7 @@ h2 {
 #trends-values, #model-usage, .review-timing .chart-container, #timing-days { overflow-x: auto; }
 .review-timing details { margin-top: 0.75rem; }
 
+.history-search,
 .review-filters {
   display: flex;
   gap: 0.5rem;
@@ -566,6 +567,11 @@ h2 {
 
 .pr-search input { flex: 1; min-width: 0; }
 
+.history-search { align-items: center; font-size: 0.875rem; }
+.history-search input[type="search"] { flex: 1 1 17rem; min-width: 0; }
+
+.history-search select,
+.history-search input[type="search"],
 .pr-search input,
 .analytics-controls select {
   padding: 0.25rem 0.5rem;

@@ -217,6 +217,19 @@ func (s *Server) apiMuteNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func matchesPR(pr db.PullRequest, terms []string, outcome, extra string) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	text := strings.ToLower(fmt.Sprintf("%s#%d @%s %s %s %s", pr.Repo, pr.PRNumber, pr.Author, pr.Title, outcome, extra))
+	for _, term := range terms {
+		if !strings.Contains(text, term) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		s.githubPRDetail(w, r)
@@ -286,13 +299,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	if query != "" {
 		terms := strings.Fields(strings.ToLower(query))
 		prs = slices.DeleteFunc(prs, func(pr db.PullRequest) bool {
-			text := strings.ToLower(fmt.Sprintf("%s#%d @%s %s %s", pr.Repo, pr.PRNumber, pr.Author, pr.Title, formatOutcome(outcomeMap[pr.ID])+" "+formatOutcome(drafts[pr.ID].Outcome)))
-			for _, term := range terms {
-				if !strings.Contains(text, term) {
-					return true
-				}
-			}
-			return false
+			return !matchesPR(pr, terms, formatOutcome(outcomeMap[pr.ID]), formatOutcome(drafts[pr.ID].Outcome))
 		})
 	}
 	view := r.URL.Query().Get("view")
@@ -487,25 +494,6 @@ func (s *Server) historyPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	known := make(map[int64]struct{}, len(prs))
-	for _, pr := range prs {
-		known[pr.ID] = struct{}{}
-	}
-	for _, rev := range published {
-		if _, ok := known[rev.PullRequestID]; ok {
-			continue
-		}
-		pr, err := s.d.GetPR(rev.PullRequestID)
-		if err != nil || pr == nil {
-			continue
-		}
-		if pr.State == db.PRStateOpen && pr.IsAssigned {
-			continue
-		}
-		prs = append(prs, *pr)
-		known[pr.ID] = struct{}{}
-	}
-
 	feed := BuildHistoryFeed(prs, published)
 	for i := range feed {
 		label, err := s.currentReviewLabel(feed[i].PR)
@@ -517,16 +505,33 @@ func (s *Server) historyPage(w http.ResponseWriter, r *http.Request) {
 			feed[i].Outcome = label
 		}
 	}
+	values := r.URL.Query()
+	query := strings.TrimSpace(values.Get("q"))
+	terms := strings.Fields(strings.ToLower(query))
+	state := values.Get("state")
+	outcome := values.Get("outcome")
+	publishedOnly := values.Get("published") == "1"
+	feed = slices.DeleteFunc(feed, func(item HistoryFeedItem) bool {
+		return state != "" && item.PR.State != state ||
+			outcome != "" && item.Outcome != outcome ||
+			publishedOnly && !item.Published ||
+			!matchesPR(item.PR, terms, formatOutcome(item.Outcome), item.Summary)
+	})
 	page := 1
-	if raw := r.URL.Query().Get("page"); raw != "" {
+	if raw := values.Get("page"); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil {
 			page = n
 		}
 	}
 	items, meta := PaginateFeed(feed, page, 10)
 	s.render(w, "history.html", map[string]interface{}{
-		"Items": items,
-		"Meta":  meta,
+		"Query":         query,
+		"State":         state,
+		"Outcome":       outcome,
+		"Outcomes":      outcomeLabels,
+		"PublishedOnly": publishedOnly,
+		"Items":         items,
+		"Meta":          meta,
 	})
 }
 

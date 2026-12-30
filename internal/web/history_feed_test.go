@@ -1,9 +1,13 @@
 package web
 
 import (
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/sephriot/code-reviewer/internal/config"
 	"github.com/sephriot/code-reviewer/internal/db"
 )
 
@@ -116,5 +120,61 @@ func TestBuildHistoryFeed_PrefersGhUpdatedAt(t *testing.T) {
 	}
 	if !feed[1].ActivityAt.Equal(gh) {
 		t.Fatalf("PR1 ActivityAt=%v want %v", feed[1].ActivityAt, gh)
+	}
+}
+
+func TestHistoryFiltersBeforePagination(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for n := 1; n <= 13; n++ {
+		state := db.PRStateMerged
+		if n == 12 {
+			state = db.PRStateClosed
+		}
+		id, err := d.UpsertPR(db.PullRequest{Repo: "org/r", PRNumber: n, Author: "alice", State: state, CommitSHA: "abc"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 13 {
+			continue
+		}
+		req, err := d.CreateReviewRequest(id, "abc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		review, err := d.CreateReview(db.Review{PullRequestID: id, ReviewRequestID: req, CommitSHA: "abc", Outcome: db.ReviewOutcomeHumanReview, Summary: "Check A&B"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.PublishReview(review, int64(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := New(&config.Config{}, d, nil, nil).handler()
+	get := func(path string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+		return w.Body.String()
+	}
+	path := "/history?q=alice+a%26b&state=merged&outcome=human_review&published=1"
+	body := get(path)
+	if !strings.Contains(body, "11 pull requests") || !strings.Contains(body, "page=2&amp;q=alice%20a%26b&amp;state=merged&amp;outcome=human_review&amp;published=1") {
+		t.Fatalf("missing filtered pagination: %s", body[:min(len(body), 3700)])
+	}
+	if strings.Count(get(path+"&page=2"), "data-pr-id=") != 1 {
+		t.Fatal("wrong last page")
+	}
+	if !strings.Contains(get("/history?published=1"), "12 pull requests") {
+		t.Fatal("expected only locally published reviews")
+	}
+	if !strings.Contains(get("/history?outcome=tool_failed"), "No matching pull requests") {
+		t.Fatal("expected empty search")
 	}
 }

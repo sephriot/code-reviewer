@@ -1,5 +1,22 @@
 {{define "content"}}
 <h1>History</h1>
+<form class="history-search" role="search" method="get" action="/history">
+  <input type="search" name="q" value="{{.Query}}" aria-label="Search history" placeholder="Repo, #PR, @author, title or summary">
+  <select name="state" aria-label="Pull request state">
+    <option value="">All states</option>
+    <option value="open" {{if eq .State "open"}}selected{{end}}>Open</option>
+    <option value="merged" {{if eq .State "merged"}}selected{{end}}>Merged</option>
+    <option value="closed" {{if eq .State "closed"}}selected{{end}}>Closed</option>
+  </select>
+  <select name="outcome" aria-label="Review outcome">
+    <option value="">All outcomes</option>
+    {{range $key, $label := .Outcomes}}<option value="{{$key}}" {{if eq $.Outcome $key}}selected{{end}}>{{$label}}</option>{{end}}
+  </select>
+  <label><input type="checkbox" name="published" value="1" {{if .PublishedOnly}}checked{{end}}> Published here</label>
+  <button class="btn btn-sm" type="submit">Search</button>
+  {{if or .Query .State .Outcome .PublishedOnly}}<a href="/history">Clear</a>{{end}}
+</form>
+<p class="subtitle">{{.Meta.Total}} pull {{if eq .Meta.Total 1}}request{{else}}requests{{end}} · Most recent activity first</p>
 
 <section class="pr-list history-feed">
   {{range .Items}}
@@ -16,6 +33,7 @@
     </div>
     <div class="pr-meta">
       <span>{{.PR.Author}}</span>
+      <small>Last activity {{formatTime .ActivityAt}}</small>
       <span class="pr-status {{.PR.State}}">{{.PR.State}}</span>
       {{if and .PR.Additions .PR.Deletions}}<span class="pr-changes">{{.PR.LinesChanged}} lines changed (<span class="added">+{{.PR.Additions}}</span>, <span class="deleted">-{{.PR.Deletions}}</span>)</span>{{end}}
       {{if and (eq .PR.State "open") (not .PR.IsAssigned)}}<span class="badge unassigned">review request removed</span>{{end}}
@@ -27,20 +45,20 @@
     {{end}}
   </div>
   {{else}}
-  <p class="empty">No history yet.</p>
+  <p class="empty">{{if or .Query .State .Outcome .PublishedOnly}}No matching pull requests.{{else}}No history yet.{{end}}</p>
   {{end}}
 </section>
 
 {{if gt .Meta.TotalPages 1}}
 <nav class="pagination" aria-label="History pages">
   {{if .Meta.HasPrev}}
-  <a class="btn btn-sm" href="/history?page={{.Meta.PrevPage}}">Previous</a>
+  <a class="btn btn-sm" href="/history?page={{.Meta.PrevPage}}&amp;q={{.Query}}&amp;state={{.State}}&amp;outcome={{.Outcome}}{{if .PublishedOnly}}&amp;published=1{{end}}">Previous</a>
   {{else}}
   <span class="btn btn-sm btn-disabled" aria-disabled="true">Previous</span>
   {{end}}
   <span class="page-indicator">Page {{.Meta.Page}} of {{.Meta.TotalPages}}</span>
   {{if .Meta.HasNext}}
-  <a class="btn btn-sm" href="/history?page={{.Meta.NextPage}}">Next</a>
+  <a class="btn btn-sm" href="/history?page={{.Meta.NextPage}}&amp;q={{.Query}}&amp;state={{.State}}&amp;outcome={{.Outcome}}{{if .PublishedOnly}}&amp;published=1{{end}}">Next</a>
   {{else}}
   <span class="btn btn-sm btn-disabled" aria-disabled="true">Next</span>
   {{end}}
