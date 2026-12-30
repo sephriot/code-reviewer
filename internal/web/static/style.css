@@ -545,7 +545,7 @@ h2 {
 .chart-container[aria-labelledby="model-title"] > p, .review-timing > p { color: var(--text-muted); margin-bottom: 0.75rem; }
 .review-timing .analytics-summary { flex-wrap: wrap; }
 .review-timing .summary-card { min-width: min(100%, 18rem); }
-#model-usage, .review-timing .chart-container, #timing-days { overflow-x: auto; }
+#trends-values, #model-usage, .review-timing .chart-container, #timing-days { overflow-x: auto; }
 .review-timing details { margin-top: 0.75rem; }
 
 .analytics-controls select {

@@ -13,6 +13,7 @@
   </label>
 </div>
 
+<p id="chart-notice" class="subtitle" hidden>Charts are unavailable. The tables show the same data.</p>
 <div id="analytics-summary" class="analytics-summary"></div>
 
 <section class="chart-container" aria-labelledby="model-title">
@@ -49,6 +50,7 @@
   <div class="chart-wrap">
     <canvas id="trends-chart"></canvas>
   </div>
+  <details id="trend-details" hidden><summary>Outcome counts by period</summary><div id="trends-values"></div></details>
   <p id="trends-empty" class="empty" hidden>No reviews in this period.</p>
 </div>
 
@@ -198,6 +200,22 @@ function renderTiming(timing) {
     summary.append(card);
   }
   const labels = timing.given.histogram.map(b => b.label);
+  const bucketRows = labels.map((label, i) => [label, timing.given.histogram[i].count, timing.received.histogram[i].count]);
+  analyticsTable('timing-buckets', ['Response time', 'Given PRs', 'Received PRs'], bucketRows);
+
+  const given = timing.given.daily || [];
+  const received = timing.received.daily || [];
+  analyticsTable('timing-days', ['UTC date', 'Given PRs', 'Given median', 'Given average', 'Received PRs', 'Received median', 'Received average'], given.map((day, i) => {
+    const other = received[i];
+    return [day.date, day.count, hours(day.median_hours), hours(day.average_hours), other.count, hours(other.median_hours), hours(other.average_hours)];
+  }));
+  const unavailable = typeof Chart === 'undefined';
+  document.getElementById('chart-notice').hidden = !unavailable;
+  for (const id of ['timing-histogram', 'timing-daily']) {
+    document.getElementById(id).parentElement.hidden = unavailable;
+  }
+  if (unavailable) return;
+
   const colors = {given:'#4361ee', received:'#2ec4b6'};
   if (timingHistogram) timingHistogram.destroy();
   const options = {
@@ -210,11 +228,6 @@ function renderTiming(timing) {
       label:key === 'given' ? 'Given' : 'Received', data:timing[key].histogram.map(b => b.count), backgroundColor:colors[key]
     }))}, options
   });
-  const bucketRows = labels.map((label, i) => [label, timing.given.histogram[i].count, timing.received.histogram[i].count]);
-  analyticsTable('timing-buckets', ['Response time', 'Given PRs', 'Received PRs'], bucketRows);
-
-  const given = timing.given.daily || [];
-  const received = timing.received.daily || [];
   if (timingDaily) timingDaily.destroy();
   timingDaily = new Chart(document.getElementById('timing-daily'), {
     type:'line', data:{labels:given.map(d => d.date), datasets:['given', 'received'].flatMap(key => ['median', 'average'].map(stat => ({
@@ -224,10 +237,6 @@ function renderTiming(timing) {
       pointRadius:2, spanGaps:false
     })))}, options:{...options, scales:{...options.scales, y:{beginAtZero:true, title:{display:true, text:'Hours', color:'#8b949e'}, ticks:{color:'#8b949e'}}}}
   });
-  analyticsTable('timing-days', ['UTC date', 'Given PRs', 'Given median', 'Given average', 'Received PRs', 'Received median', 'Received average'], given.map((day, i) => {
-    const other = received[i];
-    return [day.date, day.count, hours(day.median_hours), hours(day.average_hours), other.count, hours(other.median_hours), hours(other.average_hours)];
-  }));
 }
 
 function analyticsTable(id, headings, rows) {
@@ -295,14 +304,22 @@ function renderTrendsChart(trends, total) {
     trendsChart = null;
   }
 
+  const details = document.getElementById('trend-details');
+  details.hidden = !total;
   if (!total) {
     wrap.hidden = true;
     empty.hidden = false;
     return;
   }
 
-  wrap.hidden = false;
   empty.hidden = true;
+  analyticsTable('trends-values', ['Period (UTC)', ...OUTCOMES.map(o => OUTCOME_LABELS[o]), 'Total'],
+    trends.map(t => [t.date || t.week, ...OUTCOMES.map(o => t.outcomes[o] || 0), t.total]));
+  wrap.hidden = typeof Chart === 'undefined';
+  if (wrap.hidden) {
+    details.open = true;
+    return;
+  }
 
   const labels = trends.map(t => t.date || t.week);
   const datasets = OUTCOMES.map(outcome => ({
