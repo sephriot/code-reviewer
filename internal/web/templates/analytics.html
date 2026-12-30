@@ -270,7 +270,7 @@ function renderAuthorsTable(authors) {
     const humanClass = rateBadgeClass(a.human_review_rate || 0, 'human');
     const changeClass = rateBadgeClass(a.change_request_rate || 0, 'human');
     return '<tr>' +
-      '<td><strong>@' + a.author + '</strong></td>' +
+      '<td><strong></strong></td>' +
       '<td>' + a.total_reviews + '</td>' +
       '<td><span class="rate-badge ' + approvalClass + '">' + (a.approval_rate || 0) + '%</span></td>' +
       '<td><span class="rate-badge ' + humanClass + '">' + (a.human_review_rate || 0) + '%</span></td>' +
@@ -278,6 +278,9 @@ function renderAuthorsTable(authors) {
       '<td>' + (a.avg_inline_comments || 0) + '</td>' +
       '</tr>';
   }).join('');
+  tbody.querySelectorAll('strong').forEach((cell, i) => {
+    cell.textContent = '@' + authors[i].author;
+  });
 }
 
 function renderTrendsChart(trends, total) {
