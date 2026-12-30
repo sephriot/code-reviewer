@@ -504,8 +504,28 @@ func TestPRDetailKeepsPublishedReviewReadOnly(t *testing.T) {
 		t.Fatalf("review comments = %v, err = %v", comments, err)
 	}
 	commentID := comments[0].ID
+	handler := New(&config.Config{}, d, nil, nil).handler()
+	edit := func(path, body string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPut, path, strings.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	inline := "/api/inline-comment/" + strconv.FormatInt(commentID, 10)
+	general := "/api/review/" + strconv.FormatInt(reviewID, 10) + "/general-comment"
+	edit(inline, `{"message":"Inline feedback edited"}`, 200)
+	edit(general, `{"comment":"Review body edited"}`, 200)
 	if err := d.PublishReview(reviewID, 555); err != nil {
 		t.Fatal(err)
+	}
+	edit(inline, `{"message":"overwrite"}`, 409)
+	edit(general, `{"comment":"overwrite"}`, 409)
+	deleted := httptest.NewRecorder()
+	handler.ServeHTTP(deleted, httptest.NewRequest(http.MethodDelete, inline, nil))
+	if deleted.Code != 409 {
+		t.Fatalf("published comment delete: %d", deleted.Code)
 	}
 
 	server := New(&config.Config{}, d, nil, nil)

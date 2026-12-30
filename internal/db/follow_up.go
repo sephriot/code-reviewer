@@ -8,8 +8,7 @@ import (
 const currentDraftReview = `
 	FROM reviews r
 	JOIN pull_requests pr ON pr.id = r.pull_request_id
-	WHERE pr.id = ?
-		AND pr.state = 'open' AND pr.draft = 0 AND pr.deleted_at IS NULL
+	WHERE pr.state = 'open' AND pr.draft = 0 AND pr.deleted_at IS NULL
 		AND r.published = 0 AND r.id = (
 			SELECT candidate.id
 			FROM reviews candidate
@@ -28,7 +27,7 @@ const currentDraftReview = `
 
 func (d *DB) CurrentDraftReviewID(prID int64) (int64, error) {
 	var id int64
-	err := d.QueryRow("SELECT r.id "+currentDraftReview, prID).Scan(&id)
+	err := d.QueryRow("SELECT r.id "+currentDraftReview+" AND pr.id = ?", prID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -40,7 +39,7 @@ func (d *DB) CreateFollowUpRequest(prID, parentReviewID int64, prompt string) (i
 		INSERT INTO review_requests (pull_request_id, status, commit_sha, parent_review_id, follow_up_prompt)
 		SELECT pr.id, 'pending', pr.commit_sha, r.id, ?
 	`+currentDraftReview+`
-		AND r.id = ?`, prompt, prID, parentReviewID)
+		AND pr.id = ? AND r.id = ?`, prompt, prID, parentReviewID)
 	if err != nil {
 		return 0, err
 	}

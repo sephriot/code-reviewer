@@ -1086,20 +1086,33 @@ func (d *DB) PublishReviewComment(id int64) error {
 	return err
 }
 
-func (d *DB) DeleteReviewComment(id int64) error {
-	now := time.Now().UTC().Format("2006-01-02 15:04:05")
-	_, err := d.Exec("UPDATE review_comments SET deleted_at = ?, updated_at = ? WHERE id = ?", now, now, id)
+const editableComment = `
+	WHERE id = ? AND deleted_at IS NULL AND published = 0
+	AND EXISTS (SELECT 1 ` + currentDraftReview + ` AND r.id = review_comments.review_id)`
+
+func (d *DB) editDraft(query string, args ...any) error {
+	res, err := d.Exec(query, args...)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrReviewNotEligible
+	}
 	return err
+}
+
+func (d *DB) DeleteReviewComment(id int64) error {
+	return d.editDraft("UPDATE review_comments SET deleted_at = datetime('now'), updated_at = datetime('now')"+editableComment, id)
 }
 
 func (d *DB) UpdateReviewComment(id int64, message string) error {
-	_, err := d.Exec("UPDATE review_comments SET message = ?, updated_at = datetime('now') WHERE id = ?", message, id)
-	return err
+	return d.editDraft("UPDATE review_comments SET message = ?, updated_at = datetime('now')"+editableComment, message, id)
 }
 
 func (d *DB) UpdateReviewGeneralComment(id int64, comment string) error {
-	_, err := d.Exec("UPDATE reviews SET general_comment = ?, updated_at = datetime('now') WHERE id = ?", comment, id)
-	return err
+	return d.editDraft(`UPDATE reviews SET general_comment = ?, updated_at = datetime('now')
+		WHERE id = ? AND EXISTS (SELECT 1 `+currentDraftReview+` AND r.id = reviews.id)`, comment, id)
 }
 
 func (d *DB) CountReviewsByAuthorSince(author string, since time.Time) (int, error) {

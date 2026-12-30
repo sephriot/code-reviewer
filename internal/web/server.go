@@ -656,6 +656,10 @@ func (s *Server) apiReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if action == "publish" || action == "publish-comments" {
+		s.reviewMu.Lock()
+		defer s.reviewMu.Unlock()
+	}
 	rv, err := s.d.GetReview(reviewID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -681,11 +685,10 @@ func (s *Server) apiReview(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad request", 400)
 			return
 		}
-		if err := s.d.UpdateReviewGeneralComment(reviewID, body.Comment); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		s.respondJSON(w, map[string]string{"status": "updated"})
+		s.reviewMu.Lock()
+		err := s.d.UpdateReviewGeneralComment(reviewID, body.Comment)
+		s.reviewMu.Unlock()
+		s.respondDraftEdit(w, err, "updated")
 	case action == "" && r.Method == http.MethodDelete:
 		http.Error(w, "not implemented", 501)
 	case action == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
@@ -753,6 +756,18 @@ func (s *Server) requestFollowUp(w http.ResponseWriter, r *http.Request, rv *db.
 	}
 }
 
+func (s *Server) respondDraftEdit(w http.ResponseWriter, err error, status string) {
+	if errors.Is(err, db.ErrReviewNotEligible) {
+		http.Error(w, "This feedback is no longer editable. Refresh the review.", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.respondJSON(w, map[string]string{"status": status})
+}
+
 func (s *Server) apiInlineComment(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/inline-comment/"), "/")
 	rawID, action, _ := strings.Cut(path, "/")
@@ -777,11 +792,10 @@ func (s *Server) apiInlineComment(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case "DELETE":
-		if err := s.d.DeleteReviewComment(id); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		s.respondJSON(w, map[string]string{"status": "deleted"})
+		s.reviewMu.Lock()
+		err := s.d.DeleteReviewComment(id)
+		s.reviewMu.Unlock()
+		s.respondDraftEdit(w, err, "deleted")
 	case "PUT":
 		var body struct {
 			Message string `json:"message"`
@@ -790,11 +804,10 @@ func (s *Server) apiInlineComment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad request", 400)
 			return
 		}
-		if err := s.d.UpdateReviewComment(id, body.Message); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		s.respondJSON(w, map[string]string{"status": "updated"})
+		s.reviewMu.Lock()
+		err := s.d.UpdateReviewComment(id, body.Message)
+		s.reviewMu.Unlock()
+		s.respondDraftEdit(w, err, "updated")
 	default:
 		http.Error(w, "method not allowed", 405)
 	}
@@ -875,8 +888,6 @@ func (s *Server) reviewToPublish(w http.ResponseWriter, r *http.Request, rv *db.
 }
 
 func (s *Server) publishReview(w http.ResponseWriter, r *http.Request, rv *db.Review) {
-	s.reviewMu.Lock()
-	defer s.reviewMu.Unlock()
 	pr, owner, repo := s.reviewToPublish(w, r, rv)
 	if pr == nil {
 		return
@@ -960,8 +971,6 @@ func dashboardOutcomeRank(outcome string) int {
 }
 
 func (s *Server) publishReviewComments(w http.ResponseWriter, r *http.Request, rv *db.Review) {
-	s.reviewMu.Lock()
-	defer s.reviewMu.Unlock()
 	pr, owner, repo := s.reviewToPublish(w, r, rv)
 	if pr == nil {
 		return

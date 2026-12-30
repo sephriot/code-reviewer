@@ -247,7 +247,7 @@ func TestReviewsByAuthorStatsExcludesSoftDeletedAndBeforeSince(t *testing.T) {
 
 func TestReviewsByAuthorStatsAvgCommentsAndLimit(t *testing.T) {
 	d := openTestDB(t)
-	a := mustUpsert(t, d, PullRequest{Repo: "o/r", PRNumber: 10, Title: "t", Author: "a", CommitSHA: "a", State: PRStateOpen})
+	a := mustUpsert(t, d, PullRequest{Repo: "o/r", PRNumber: 10, Title: "t", Author: "a", CommitSHA: "abc", State: PRStateOpen})
 	b := mustUpsert(t, d, PullRequest{Repo: "o/r", PRNumber: 11, Title: "t", Author: "b", CommitSHA: "b", State: PRStateOpen})
 	c := mustUpsert(t, d, PullRequest{Repo: "o/r", PRNumber: 12, Title: "t", Author: "c", CommitSHA: "c", State: PRStateOpen})
 	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
