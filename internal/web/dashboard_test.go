@@ -588,3 +588,23 @@ func TestSnippetRejectsInvalidLineBeforeGitHub(t *testing.T) {
 		t.Fatalf("status = %d, want 400", rr.Code)
 	}
 }
+
+func TestEventStreamFlushesBeforeFirstReview(t *testing.T) {
+	s := New(&config.Config{}, nil, nil, nil)
+	srv := httptest.NewServer(http.HandlerFunc(s.sseHandler))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatal(resp.Header)
+	}
+}

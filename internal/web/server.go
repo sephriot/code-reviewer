@@ -525,6 +525,7 @@ func (s *Server) sseHandler(w http.ResponseWriter, r *http.Request) {
 
 	ch := s.Subscribe()
 	defer s.Unsubscribe(ch)
+	flusher.Flush()
 
 	ctx := r.Context()
 	for {
