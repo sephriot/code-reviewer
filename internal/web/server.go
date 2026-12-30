@@ -609,6 +609,9 @@ func (s *Server) requestReview(w http.ResponseWriter, r *http.Request, prID int6
 		return
 	}
 	s.respondJSON(w, map[string]interface{}{"review_request_id": rrID})
+	if s.wakeQueue != nil {
+		s.wakeQueue()
+	}
 }
 
 func (s *Server) apiReviewRequest(w http.ResponseWriter, r *http.Request) {

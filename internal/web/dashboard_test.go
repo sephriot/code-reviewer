@@ -346,8 +346,13 @@ func TestManualRetryAllowsFilteredOpenPR(t *testing.T) {
 	}
 
 	server := New(&config.Config{}, d, nil, nil)
+	wakeups := 0
+	server.SetQueueWakeup(func() { wakeups++ })
 	recorder := httptest.NewRecorder()
-	server.requestReview(recorder, httptest.NewRequest(http.MethodPost, "/", nil), prID)
+	server.handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/pr/"+strconv.FormatInt(prID, 10)+"/review", nil))
+	if wakeups != 1 {
+		t.Fatalf("queue wakeups = %d, want 1", wakeups)
+	}
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
 	}
