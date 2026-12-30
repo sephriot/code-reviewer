@@ -298,7 +298,7 @@ func TestReviewUsageByModel(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, err := d.ReviewUsageByModel(now.Add(-150 * time.Minute))
+	rows, _, err := d.ReviewUsageByModel(now.Add(-150 * time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,5 +319,41 @@ func TestReviewCountsUseUTCCutoff(t *testing.T) {
 	mustReviewAt(t, d, prID, ReviewOutcomeHumanReview, since)
 	if count, err := d.CountReviewsSince(since); err != nil || count != 1 {
 		t.Fatalf("got %d reviews, want 1, err = %v", count, err)
+	}
+}
+
+func TestReviewUsageByEffort(t *testing.T) {
+	d := openTestDB(t)
+	pr := mustUpsert(t, d, PullRequest{Repo: "o/r", PRNumber: 1, State: PRStateOpen, CommitSHA: "abc"})
+	now := time.Now()
+	for i := 0; i <= 11; i++ {
+		id := mustReviewAt(t, d, pr, ReviewOutcomeHumanReview, now)
+		effort := "high"
+		if i == 11 {
+			effort = "medium"
+		}
+		if i == 0 {
+			effort = ""
+		}
+		if _, err := d.Exec("UPDATE reviews SET tool='Claude',model='m',effort=?,duration_ms=?,tokens=?,cost_usd=CASE WHEN ? <= 2 THEN 0.25 END WHERE id=?", effort, i*1000, i*100, i, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	models, efforts, err := d.ReviewUsageByModel(now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0].PRs != 1 || models[0].Runs != 12 || models[0].TimedRuns != 11 || *models[0].MedianMS != 6000 || *models[0].P90MS != 10000 {
+		t.Fatalf("models: %+v", models)
+	}
+	if len(efforts) != 3 {
+		t.Fatal(efforts)
+	}
+	high := efforts[0]
+	if high.Effort != "high" || high.Runs != 10 || high.PRs != 1 || high.TokenRuns != 10 || high.Tokens != 5500 || high.CostRuns != 2 || *high.CostUSD != 0.5 || *high.MedianMS != 5500 || *high.P90MS != 9000 {
+		t.Fatalf("high: %+v", high)
+	}
+	if efforts[1].Effort != "" || efforts[1].MedianMS != nil || efforts[1].P90MS != nil || efforts[1].AverageTokens != nil || efforts[2].CostUSD != nil {
+		t.Fatalf("missing metrics: %+v", efforts)
 	}
 }

@@ -18,7 +18,23 @@
 
 <section class="chart-container" aria-labelledby="model-title">
   <h2 id="model-title">Review usage by model</h2>
-  <p>Each PR counts once per model. Runs include follow-ups. Averages use only runs that reported the metric.</p>
+  <div class="analytics-controls review-filters">
+    <label>Group by
+      <select id="usage-group" onchange="renderModelUsage()">
+        <option value="models">Model</option>
+        <option value="efforts">Model and effort</option>
+      </select>
+    </label>
+    <label>Metrics
+      <select id="usage-metrics" onchange="renderModelUsage()">
+        <option value="overview">Overview</option>
+        <option value="time">Review time</option>
+        <option value="cost">Tokens and cost</option>
+      </select>
+    </label>
+  </div>
+  <p>Each PR counts once per row. Runs include follow-ups. Metrics use only runs that reported them.</p>
+  <p id="usage-note"></p>
   <div id="model-usage">Loading…</div>
 </section>
 
@@ -138,7 +154,8 @@ async function loadAnalytics() {
     tableEl.innerHTML = html;
   }
 
-  renderModelUsage(data.models);
+  usageData = {models: data.models, efforts: data.efforts};
+  renderModelUsage();
   renderTrendsChart(data.trends || [], data.total || 0);
   renderAuthorsTable(data.authors || []);
   renderTiming(data.review_timing);
@@ -149,20 +166,54 @@ async function loadAnalytics() {
   }
 }
 
-function renderModelUsage(models) {
+let usageData;
+
+function reviewDuration(ms) {
+  if (ms == null) return '—';
+  if (ms < 1000) return '<1s';
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's';
+}
+
+function renderModelUsage() {
+  if (!usageData) return;
+  const group = document.getElementById('usage-group').value;
+  const metrics = document.getElementById('usage-metrics').value;
+  const models = usageData[group];
+  const note = document.getElementById('usage-note');
+  note.textContent = '';
   if (!models.length) {
     document.getElementById('model-usage').textContent = 'No saved tool usage for this period.';
     return;
   }
+  const headings = ['Tool', 'Model'];
+  if (group === 'efforts') headings.push('Effort');
+  headings.push('Distinct PRs', 'Runs');
+  if (metrics === 'time') {
+    headings.push('Timed runs', 'Average', 'Median', '90th percentile');
+    note.textContent = '90% of timed runs finished within the time in the last column.';
+  } else if (metrics === 'cost') {
+    headings.push('Runs with tokens', 'Avg. tokens', 'Total tokens', 'Runs with cost', 'Reported cost (USD)');
+    note.textContent = 'Costs are estimates reported by the tool. Missing costs are excluded from totals.';
+  } else {
+    headings.push('Avg. time / run', 'Avg. tokens / run', 'Total tokens');
+  }
   const rows = models.map(m => {
-    const seconds = Math.round(m.average_ms / 1000);
-    const duration = m.average_ms == null ? '—' : seconds < 1 ? '<1s' :
-      seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's';
-    return [m.tool, m.model || 'Unknown', m.prs, m.runs, duration,
-      m.average_tokens == null ? '—' : Math.round(m.average_tokens).toLocaleString(),
-      m.tokens ? m.tokens.toLocaleString() : '—'];
+    const row = [m.tool, m.model || 'Unknown'];
+    if (group === 'efforts') row.push(m.effort || 'Unreported');
+    row.push(m.prs, m.runs);
+    if (metrics === 'time') {
+      return row.concat(m.timed_runs, reviewDuration(m.average_ms), reviewDuration(m.median_ms), reviewDuration(m.p90_ms));
+    }
+    const avg = m.average_tokens == null ? '—' : Math.round(m.average_tokens).toLocaleString();
+    const total = m.token_runs ? m.tokens.toLocaleString() : '—';
+    if (metrics === 'cost') {
+      const cost = m.cost_usd == null ? '—' : m.cost_usd > 0 && m.cost_usd < 0.01 ? '<$0.01' : '$' + m.cost_usd.toFixed(2);
+      return row.concat(m.token_runs, avg, total, m.cost_runs, cost);
+    }
+    return row.concat(reviewDuration(m.average_ms), avg, total);
   });
-  analyticsTable('model-usage', ['Tool', 'Model', 'Distinct PRs', 'Runs', 'Avg. time / run', 'Avg. tokens / run', 'Total tokens'], rows);
+  analyticsTable('model-usage', headings, rows);
 }
 
 function hours(value) {

@@ -1085,12 +1085,13 @@ func (s *Server) apiAnalytics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result["review_timing"] = timing
-	models, err := s.d.ReviewUsageByModel(since)
+	models, efforts, err := s.d.ReviewUsageByModel(since)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	result["models"] = models
+	result["efforts"] = efforts
 
 	if groupBy == "outcome" || groupBy == "" {
 		outcomes := []string{

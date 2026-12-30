@@ -211,6 +211,13 @@ func sqliteYearWeek(t time.Time) string {
 type ModelStats struct {
 	Tool          string   `json:"tool"`
 	Model         string   `json:"model"`
+	Effort        string   `json:"effort,omitempty"`
+	TimedRuns     int      `json:"timed_runs"`
+	MedianMS      *float64 `json:"median_ms"`
+	P90MS         *float64 `json:"p90_ms"`
+	TokenRuns     int      `json:"token_runs"`
+	CostRuns      int      `json:"cost_runs"`
+	CostUSD       *float64 `json:"cost_usd"`
 	PRs           int      `json:"prs"`
 	Runs          int      `json:"runs"`
 	AverageMS     *float64 `json:"average_ms"`
@@ -218,25 +225,44 @@ type ModelStats struct {
 	Tokens        int64    `json:"tokens"`
 }
 
-func (d *DB) ReviewUsageByModel(since time.Time) ([]ModelStats, error) {
+func (d *DB) ReviewUsageByModel(since time.Time) (models, efforts []ModelStats, err error) {
 	rows, err := d.Query(`
-SELECT tool, model, COUNT(DISTINCT pull_request_id), COUNT(*),
-       AVG(NULLIF(duration_ms, 0)), AVG(NULLIF(tokens, 0)), SUM(tokens)
-FROM reviews
-WHERE created_at >= ? AND deleted_at IS NULL AND tool != ''
-GROUP BY tool, model
-ORDER BY COUNT(DISTINCT pull_request_id) DESC, COUNT(*) DESC, tool, model`, timingTimestamp(since))
+WITH usage AS (
+	SELECT tool, model, pull_request_id, NULLIF(duration_ms, 0) AS ms,
+		NULLIF(tokens, 0) AS used_tokens, cost_usd, CASE WHEN split THEN effort END AS level
+	FROM reviews CROSS JOIN (SELECT 0 AS split UNION ALL SELECT 1)
+	WHERE created_at >= ? AND deleted_at IS NULL AND tool != ''
+), ranked AS (
+	SELECT *, ROW_NUMBER() OVER (PARTITION BY tool, model, level ORDER BY ms NULLS LAST) AS position,
+		COUNT(ms) OVER (PARTITION BY tool, model, level) AS timed
+	FROM usage
+)
+SELECT tool, model, level, COUNT(DISTINCT pull_request_id) AS prs, COUNT(*) AS runs,
+	COUNT(ms), AVG(ms), AVG(ms) FILTER (WHERE position IN ((timed+1)/2, (timed+2)/2)),
+	MAX(ms) FILTER (WHERE position = (timed*9+9)/10),
+	COUNT(used_tokens), AVG(used_tokens), COALESCE(SUM(used_tokens), 0), COUNT(cost_usd), SUM(cost_usd)
+FROM ranked
+GROUP BY tool, model, level
+ORDER BY prs DESC, runs DESC, tool, model, level`, timingTimestamp(since))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
-	stats := []ModelStats{}
+	models, efforts = []ModelStats{}, []ModelStats{}
 	for rows.Next() {
 		var m ModelStats
-		if err := rows.Scan(&m.Tool, &m.Model, &m.PRs, &m.Runs, &m.AverageMS, &m.AverageTokens, &m.Tokens); err != nil {
-			return nil, err
+		var level *string
+		if err := rows.Scan(&m.Tool, &m.Model, &level, &m.PRs, &m.Runs,
+			&m.TimedRuns, &m.AverageMS, &m.MedianMS, &m.P90MS,
+			&m.TokenRuns, &m.AverageTokens, &m.Tokens, &m.CostRuns, &m.CostUSD); err != nil {
+			return nil, nil, err
 		}
-		stats = append(stats, m)
+		if level == nil {
+			models = append(models, m)
+		} else {
+			m.Effort = *level
+			efforts = append(efforts, m)
+		}
 	}
-	return stats, rows.Err()
+	return models, efforts, rows.Err()
 }
