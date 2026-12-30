@@ -66,7 +66,7 @@
       {{if or $rv.Review.GeneralComment $rv.Editable}}
       <div class="review-comment">
         <strong>GitHub review comment</strong>
-        <textarea class="review-comment-input" data-review-id="{{$rv.Review.ID}}" {{if not $rv.Editable}}disabled{{else}}onchange="saveGeneralComment(this)"{{end}}>{{$rv.Review.GeneralComment}}</textarea>
+        <textarea class="review-comment-input" data-review-id="{{$rv.Review.ID}}" {{if not $rv.Editable}}disabled{{else}}onchange="saveDraft(this)"{{end}}>{{$rv.Review.GeneralComment}}</textarea>
       </div>
       {{end}}
       {{$hasDraftComments := false}}
@@ -80,7 +80,7 @@
             <a href="https://github.com/{{$.PR.Repo}}/blob/{{or $rv.Review.CommitSHA $.PR.CommitSHA}}/{{.File}}#L{{.Line}}" target="_blank" rel="noopener" class="file-link"><code>{{.File}}:{{.Line}}</code></a>
             {{if .Published}}<span class="published-badge">Published</span>{{end}}
           </div>
-          <textarea class="comment-input" data-comment-id="{{.ID}}" {{if or .Published (not $rv.Editable)}}disabled{{else}}onchange="saveInlineComment(this)"{{end}}>{{.Message}}</textarea>
+          <textarea class="comment-input" data-comment-id="{{.ID}}" {{if or .Published (not $rv.Editable)}}disabled{{else}}onchange="saveDraft(this)"{{end}}>{{.Message}}</textarea>
           <div class="comment-toolbar">
             <button type="button" class="btn btn-sm btn-secondary" onclick="toggleSnippet(this, '{{$.PR.Repo}}', '{{or $rv.Review.CommitSHA $.PR.CommitSHA}}', '{{.File}}', {{.Line}})"><svg viewBox="0 0 16 16" width="12" height="12" style="vertical-align:middle;margin-right:3px" aria-hidden="true"><path fill="currentColor" d="M4.72 3.22a.75.75 0 011.06 1.06L2.06 8l3.72 3.72a.75.75 0 11-1.06 1.06L.47 8.53a.75.75 0 010-1.06l4.25-4.25zm6.56 0a.75.75 0 10-1.06 1.06L13.94 8l-3.72 3.72a.75.75 0 101.06 1.06l4.25-4.25a.75.75 0 000-1.06l-4.25-4.25z"/></svg> Snippet</button>
             {{if and (not .Published) $rv.Editable}}
@@ -148,36 +148,64 @@ document.getElementById('confirm-btn').addEventListener('click', function() {
   closeModal();
 });
 
+let draftSaves = Promise.resolve();
+let actionPending = false;
+const unsaved = new Set();
+
+function saveDraft(field) {
+  unsaved.delete(field);
+  const {reviewId, commentId} = field.dataset;
+  const url = reviewId ? '/api/review/' + reviewId + '/general-comment' : '/api/inline-comment/' + commentId;
+  const body = JSON.stringify(reviewId ? {comment: field.value} : {message: field.value});
+  draftSaves = draftSaves.then(async () => {
+    const saved = await runAction(url, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body});
+    if (saved) unsaved.delete(field);
+    else unsaved.add(field);
+    field.setAttribute('aria-invalid', String(!saved));
+  });
+}
+
+async function runDraftAction(url, options) {
+  if (actionPending) return false;
+  actionPending = true;
+  const fields = document.querySelectorAll('textarea:not(:disabled)');
+  fields.forEach(field => field.readOnly = true);
+  try {
+    for (const field of [...unsaved]) saveDraft(field);
+    await draftSaves;
+    if (unsaved.size) {
+      unsaved.values().next().value.focus();
+      return false;
+    }
+    return await runAction(url, options);
+  } finally {
+    fields.forEach(field => field.readOnly = false);
+    actionPending = false;
+  }
+}
+
 async function publishReview(id) {
-  await runAction('/api/review/' + id + '/publish', {
+  await runDraftAction('/api/review/' + id + '/publish', {
     successMessage: 'Review published successfully',
     reload: true
   });
 }
 async function publishComments(id) {
-  await runAction('/api/review/' + id + '/publish-comments', {
+  await runDraftAction('/api/review/' + id + '/publish-comments', {
     successMessage: 'Comments published successfully',
     reload: true
   });
 }
 async function publishInlineComment(id) {
-  await runAction('/api/inline-comment/' + id + '/publish', {
+  await runDraftAction('/api/inline-comment/' + id + '/publish', {
     successMessage: 'Comment published successfully',
     reload: true
   });
 }
 async function requestReview(prId) {
-  await runAction('/api/pr/' + prId + '/review', {
+  await runDraftAction('/api/pr/' + prId + '/review', {
     successMessage: 'Review requested',
     redirect: '/'
-  });
-}
-async function saveGeneralComment(el) {
-  const id = el.dataset.reviewId;
-  await runAction('/api/review/' + id + '/general-comment', {
-    method: 'PUT',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({comment: el.value})
   });
 }
 async function requestFollowUp(event) {
@@ -185,7 +213,7 @@ async function requestFollowUp(event) {
   const form = event.currentTarget;
   const button = form.querySelector('button');
   button.disabled = true;
-  if (!await runAction('/api/review/' + form.dataset.reviewId + '/follow-up', {
+  if (!await runDraftAction('/api/review/' + form.dataset.reviewId + '/follow-up', {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({prompt: form.elements.prompt.value}),
     reload: true
@@ -194,18 +222,10 @@ async function requestFollowUp(event) {
   }
 }
 async function deleteInlineComment(id) {
-  await runAction('/api/inline-comment/' + id, {
+  await runDraftAction('/api/inline-comment/' + id, {
     method: 'DELETE',
     successMessage: 'Comment deleted',
     reload: true
-  });
-}
-async function saveInlineComment(el) {
-  const id = el.dataset.commentId;
-  await runAction('/api/inline-comment/' + id, {
-    method: 'PUT',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({message: el.value})
   });
 }
 function renderSnippet(container, content, startLine, targetLine) {
