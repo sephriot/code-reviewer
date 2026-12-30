@@ -40,9 +40,8 @@
       <small>{{.CreatedAt | formatTime}}</small>
       <button type="button" class="btn btn-sm btn-danger queue-remove" onclick="removeQueueItem({{.ID}}, this)" title="{{if eq .Status "in_progress"}}Stop review{{else}}Remove from queue{{end}}">{{if eq .Status "in_progress"}}Stop{{else}}Remove{{end}}</button>
     </li>
-  {{else}}
-    <li class="empty">No pending reviews.</li>
   {{end}}
+    <li class="empty">No pending reviews.</li>
   </ul>
 </section>
 {{end}}

@@ -292,7 +292,8 @@ h2 {
   font-size: 0.85rem;
 }
 
-.queue li:last-child { border-bottom: none; }
+.queue li:nth-last-child(2), .queue li:last-child { border-bottom: none; }
+.queue li.empty:not(:only-child) { display: none; }
 
 .queue li a {
   font-family: var(--mono);
