@@ -28,7 +28,7 @@ function disconnectSSE() {
 window.addEventListener('beforeunload', disconnectSSE);
 
 document.addEventListener('DOMContentLoaded', function() {
-  if (Notification && Notification.permission === 'default') {
+  if (window.Notification?.permission === 'default') {
     Notification.requestPermission();
   }
   consumeFlashToast();
@@ -159,7 +159,7 @@ function handleEvent(event) {
   const msg = event.Message || event.Type;
   const title = 'Code Reviewer';
 
-  if (Notification && Notification.permission === 'granted') {
+  if (window.Notification?.permission === 'granted') {
     const n = new Notification(title, { body: msg });
     const prURL = event.PR ? '/' + event.PR.repo.split('/').map(encodeURIComponent).join('/') + '/pull/' + event.PR.pr_number + '/' : null;
     if (prURL) {
