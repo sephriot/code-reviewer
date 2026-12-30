@@ -48,6 +48,14 @@ func TestAnalyticsIncludesGitHubTimingWithoutLocalReviews(t *testing.T) {
 	if result.Total != 0 || result.Timing.Given.Count != 1 || *result.Timing.Given.MedianHours != 4 || result.Timing.Sync.LastError != state.LastError {
 		t.Fatalf("response: %+v", result)
 	}
+	if _, err := d.Exec("ALTER TABLE reviews RENAME COLUMN published TO unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	failed := httptest.NewRecorder()
+	s.apiAnalytics(failed, httptest.NewRequest(http.MethodGet, "/api/analytics", nil))
+	if failed.Code != http.StatusInternalServerError {
+		t.Fatalf("missing published count returned %d", failed.Code)
+	}
 	if len(result.Timing.Given.Daily) < 365 {
 		t.Fatal("year timing is not daily")
 	}

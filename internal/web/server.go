@@ -1039,17 +1039,6 @@ func (s *Server) apiAnalytics(w http.ResponseWriter, r *http.Request) {
 			db.ReviewOutcomeToolFailed,
 			db.ReviewOutcomeReviewedExternally,
 		}
-		counts := map[string]int{}
-		for _, o := range outcomes {
-			count, _ := s.d.CountReviewsByOutcomeSince(o, since)
-			counts[o] = count
-		}
-		total, _ := s.d.CountReviewsSince(since)
-		published, _ := s.d.CountPublishedReviewsSince(since)
-		result["data"] = counts
-		result["total"] = total
-		result["published"] = published
-
 		bucket := db.TrendBucketDay
 		switch period {
 		case "quarter", "year", "all":
@@ -1060,6 +1049,25 @@ func (s *Server) apiAnalytics(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		counts := map[string]int{}
+		for _, outcome := range outcomes {
+			counts[outcome] = 0
+		}
+		total := 0
+		for _, row := range rows {
+			total += row.Count
+			if _, known := counts[row.Outcome]; known {
+				counts[row.Outcome] += row.Count
+			}
+		}
+		published, err := s.d.CountPublishedReviewsSince(since)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		result["data"] = counts
+		result["total"] = total
+		result["published"] = published
 		result["trends"] = db.FillTrendBuckets(since, time.Now(), bucket, rows)
 
 		authors, err := s.d.ReviewsByAuthorStats(since, 15)

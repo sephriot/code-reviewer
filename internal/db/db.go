@@ -1102,12 +1102,6 @@ func (d *DB) UpdateReviewGeneralComment(id int64, comment string) error {
 	return err
 }
 
-func (d *DB) CountReviewsByOutcomeSince(outcome string, since time.Time) (int, error) {
-	var count int
-	err := d.QueryRow("SELECT COUNT(*) FROM reviews WHERE outcome = ? AND created_at >= ? AND deleted_at IS NULL", outcome, timingTimestamp(since)).Scan(&count)
-	return count, err
-}
-
 func (d *DB) CountReviewsByAuthorSince(author string, since time.Time) (int, error) {
 	var count int
 	err := d.QueryRow("SELECT COUNT(*) FROM reviews r JOIN pull_requests p ON r.pull_request_id = p.id WHERE p.author = ? AND r.created_at >= ? AND r.deleted_at IS NULL", author, timingTimestamp(since)).Scan(&count)
