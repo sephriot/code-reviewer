@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -269,6 +270,20 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 			outcomeMap[pr.ID] = label
 		}
 	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	total := len(prs)
+	if query != "" {
+		terms := strings.Fields(strings.ToLower(query))
+		prs = slices.DeleteFunc(prs, func(pr db.PullRequest) bool {
+			text := strings.ToLower(fmt.Sprintf("%s#%d @%s %s %s", pr.Repo, pr.PRNumber, pr.Author, pr.Title, formatOutcome(outcomeMap[pr.ID])))
+			for _, term := range terms {
+				if !strings.Contains(text, term) {
+					return true
+				}
+			}
+			return false
+		})
+	}
 	sort.SliceStable(prs, func(i, j int) bool {
 		return dashboardOutcomeRank(outcomeMap[prs[i].ID]) < dashboardOutcomeRank(outcomeMap[prs[j].ID])
 	})
@@ -287,6 +302,8 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, "dashboard.html", map[string]interface{}{
+		"Query":        query,
+		"TotalPRs":     total,
 		"PRs":          prs,
 		"Requests":     requests,
 		"PRMap":        prMap,

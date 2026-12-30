@@ -113,6 +113,34 @@ func TestPRLineChangesAppearOnDashboardAndDetail(t *testing.T) {
 	}
 }
 
+func TestDashboardSearchKeepsQueueVisible(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "search.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for i, author := range []string{"alice", "bob"} {
+		id, err := d.UpsertPR(db.PullRequest{Repo: "org/repo", PRNumber: i + 1, Author: author, Title: "Update docs", CommitSHA: "abc", State: db.PRStateOpen, IsAssigned: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if author == "bob" {
+			if _, err := d.CreateReviewRequest(id, "abc"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	handler := New(&config.Config{}, d, nil, nil).handler()
+	for query, want := range map[string]string{"@ALICE+docs+repo%231": "1 of 2", "@alice+missing": "No matching pull requests."} {
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/?q="+query, nil))
+		body := rr.Body.String()
+		if rr.Code != 200 || !strings.Contains(body, want) || !strings.Contains(body, "org/repo#2") || strings.Contains(body, ">bob</span>") {
+			t.Fatalf("search %q: %d %s", query, rr.Code, body)
+		}
+	}
+}
+
 func TestFilteredShowsReviewedExternally(t *testing.T) {
 	d, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

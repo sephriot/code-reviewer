@@ -1,9 +1,15 @@
 {{define "content"}}
 <div class="dashboard-header">
   <h1>Pull Requests</h1>
+  <form role="search" class="pr-search" method="get" action="/">
+    <input type="search" name="q" value="{{.Query}}" aria-label="Search by repository, PR number, author, title or outcome" placeholder="Repo, #PR, @author, title or outcome">
+    <button class="btn btn-sm" type="submit">Search</button>
+    {{if .Query}}<a href="/">Clear</a>{{end}}
+  </form>
 </div>
 
 <section class="pr-list">
+  {{if .Query}}<p class="subtitle">{{len .PRs}} of {{.TotalPRs}} open pull requests</p>{{end}}
   {{range .PRs}}
   <div class="pr-card" data-pr-id="{{.ID}}">
     <div class="pr-header">
@@ -25,7 +31,7 @@
     </div>
   </div>
   {{else}}
-  <p class="empty">No open pull requests.</p>
+  <p class="empty">{{if .Query}}No matching pull requests.{{else}}No open pull requests.{{end}}</p>
   {{end}}
 </section>
 

@@ -548,6 +548,16 @@ h2 {
 #trends-values, #model-usage, .review-timing .chart-container, #timing-days { overflow-x: auto; }
 .review-timing details { margin-top: 0.75rem; }
 
+.pr-search {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: min(100%, 28rem);
+}
+
+.pr-search input { flex: 1; min-width: 0; }
+
+.pr-search input,
 .analytics-controls select {
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--border);
