@@ -69,10 +69,12 @@
         <textarea class="review-comment-input" data-review-id="{{$rv.Review.ID}}" {{if not $rv.Editable}}disabled{{else}}onchange="saveGeneralComment(this)"{{end}}>{{$rv.Review.GeneralComment}}</textarea>
       </div>
       {{end}}
+      {{$hasDraftComments := false}}
       {{if $rv.Comments}}
       <div class="inline-comments">
         <strong>Inline comments</strong>
         {{range $rv.Comments}}
+        {{if not .Published}}{{$hasDraftComments = true}}{{end}}
         <div class="comment{{if .Published}} comment-published{{end}}" data-comment-id="{{.ID}}">
           <div class="comment-meta">
             <a href="https://github.com/{{$.PR.Repo}}/blob/{{or $rv.Review.CommitSHA $.PR.CommitSHA}}/{{.File}}#L{{.Line}}" target="_blank" rel="noopener" class="file-link"><code>{{.File}}:{{.Line}}</code></a>
@@ -101,7 +103,9 @@
       {{end}}
       <div class="review-actions">
         <button type="button" onclick="confirmAction('Publish full review to GitHub? Feedback on lines outside the diff will appear in the review body.', function() { publishReview({{$rv.Review.ID}}) })" class="btn btn-sm">Publish full review</button>
+        {{if $hasDraftComments}}
         <button type="button" onclick="confirmAction('Publish inline comments to GitHub?', function() { publishComments({{$rv.Review.ID}}) })" class="btn btn-sm btn-secondary">Publish comments only</button>
+        {{end}}
       </div>
       {{end}}
     </div>

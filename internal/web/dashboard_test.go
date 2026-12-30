@@ -326,6 +326,9 @@ func TestPRDetailShowsRequestReviewAfterLocalDraft(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d; body=%s", recorder.Code, body)
 	}
+	if strings.Contains(body, "Publish comments only") {
+		t.Fatal("no inline comments to publish")
+	}
 	if !strings.Contains(body, "Request Review") {
 		t.Fatalf("PR detail missing Request Review button; body:\n%s", body)
 	}
