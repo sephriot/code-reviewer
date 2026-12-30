@@ -433,18 +433,18 @@ func (c *Client) GetFileContent(ctx context.Context, owner, repo, commitSHA, pat
 	if err != nil {
 		return "", 0, fmt.Errorf("get %s/%s/%s @ %s: %w", owner, repo, path, commitSHA, err)
 	}
+	if fileContent == nil {
+		return "", 0, fmt.Errorf("%s is not a file", path)
+	}
 	decoded, err := fileContent.GetContent()
 	if err != nil {
 		return "", 0, fmt.Errorf("decode %s/%s/%s: %w", owner, repo, path, err)
 	}
-	lines := strings.Split(decoded, "\n")
-	start := line - contextLines - 1
-	if start < 0 {
-		start = 0
+	lines := strings.Split(strings.TrimSuffix(decoded, "\n"), "\n")
+	if decoded == "" || line < 1 || line > len(lines) {
+		return "", 0, fmt.Errorf("line %d outside %s", line, path)
 	}
-	end := line + contextLines
-	if end > len(lines) {
-		end = len(lines)
-	}
+	start := max(0, line-1-contextLines)
+	end := min(len(lines), line+contextLines)
 	return strings.Join(lines[start:end], "\n"), start + 1, nil
 }

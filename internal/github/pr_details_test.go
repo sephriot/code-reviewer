@@ -26,3 +26,23 @@ func TestGetPRDetailsIncludesLineChanges(t *testing.T) {
 		t.Fatalf("line changes = %#v", pr)
 	}
 }
+
+func TestGetFileContentRejectsMissingSnippetTargets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/repos/acme/repo/contents/dir" {
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		_, _ = w.Write([]byte(`{"encoding":"base64","content":"YQo="}`))
+	}))
+	defer srv.Close()
+	client := testClient(t, srv, "alice")
+	for path, line := range map[string]int{"file": 99, "dir": 1, "trailing-newline": 2} {
+		t.Run(path, func(t *testing.T) {
+			if _, _, err := client.GetFileContent(context.Background(), "acme", "repo", "abc", path, line, 5); err == nil {
+				t.Fatal("expected unavailable snippet")
+			}
+		})
+	}
+}
