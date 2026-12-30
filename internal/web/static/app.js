@@ -43,7 +43,7 @@ function initActiveNav() {
   });
 }
 
-function initMuteToggle() {
+async function initMuteToggle() {
   const el = document.getElementById('mute-notifications');
   const wrap = document.getElementById('mute-toggle');
   if (!el || !wrap) return;
@@ -57,29 +57,34 @@ function initMuteToggle() {
     }
   }
 
-  fetch('/api/notifications/mute')
-    .then(function(res) { return res.ok ? res.json() : null; })
-    .then(function(data) {
-      if (data && typeof data.muted === 'boolean') {
-        applyMuteUI(data.muted);
-      }
-    })
-    .catch(function() {});
-
-  el.addEventListener('change', function() {
+  el.disabled = true;
+  try {
+    const res = await fetch('/api/notifications/mute');
+    if (!res.ok) throw new Error();
+    applyMuteUI((await res.json()).muted);
+  } catch {
+    showToast('Could not load sound settings. Reload to retry.', 'error');
+    return;
+  }
+  el.disabled = false;
+  el.addEventListener('change', async function() {
     const muted = el.checked;
+    el.disabled = true;
     applyMuteUI(muted);
-    fetch('/api/notifications/mute', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ muted: muted })
-    }).then(function(res) {
-      if (!res.ok) {
-        applyMuteUI(!muted);
-      }
-    }).catch(function() {
+    try {
+      const res = await fetch('/api/notifications/mute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ muted })
+      });
+      if (!res.ok) throw new Error();
+      applyMuteUI((await res.json()).muted);
+    } catch {
       applyMuteUI(!muted);
-    });
+      showToast('Could not save sound settings.', 'error');
+    } finally {
+      el.disabled = false;
+    }
   });
 }
 
